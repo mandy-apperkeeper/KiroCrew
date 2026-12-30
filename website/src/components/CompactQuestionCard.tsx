@@ -49,6 +49,7 @@ import { i18nT } from '../i18n/t'
 import { fmtNumber } from '../i18n/format'
 import { useLanguageGeneration } from '../i18n/useLanguageGeneration'
 import { ASK_MAX_ANSWER_LEN, NATIVE_MAX_ANSWER_LEN } from '../utils/askQuestionTool'
+import { showInvisible } from '../utils/invisibleText'
 import type { DraftAnswers } from '../utils/questionAnswers'
 import { useQuestionCard, type Question } from './useQuestionCard'
 import { ArmFade, COMMITS, usePressArm } from './pressArm'
@@ -165,7 +166,8 @@ function CompactQuestionCard({ questions, askId, onSubmit, draftAnswers, onDismi
           <p ref={attachQuestion} data-page-scroll="" className={`${head ? '' : 'pt-[calc((var(--da-row)-20px)/2)] '}max-h-24 overflow-y-auto pr-2.5 pl-(--da-words) text-[14px] leading-5 font-medium break-words text-text-strong ${edgeMask(questionEdges)}`} {...edgeAttrs(questionEdges)} data-testid="compact-question-text">
             <span ref={attachQuestionContent} className="block">
               {q.header && <span className="mr-1.5 text-[11px] font-medium tracking-[.04em] text-muted uppercase" data-testid="compact-question-header">{q.header}</span>}
-              <span id={questionTextId}>{q.question}</span>
+              {/* A browser step's own card: the call as it runs, lines and hidden characters too. */}
+              <span id={questionTextId} className={q.choicesOnly ? 'block whitespace-pre-wrap [overflow-wrap:anywhere]' : undefined}>{q.choicesOnly ? showInvisible(q.question) : q.question}</span>
             </span>
           </p>
           {/* Named by the question and described by its selection rule; each

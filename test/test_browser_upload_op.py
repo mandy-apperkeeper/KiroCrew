@@ -351,3 +351,43 @@ def test_a_path_the_shared_screen_refuses_is_never_probed(
         out = run(run_upload(_ctx(fake), {"ref": "e4", "path": target}))
     assert out["code"] == "path_refused" and probed == []
     assert _set_files_calls(fake) == []
+
+
+def test_the_copies_kept_for_a_late_form_are_bounded_by_size_and_the_fresh_ones_stay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(upload, "UPLOAD_KEEP_BYTES", 100_000)
+    for age, name, size in ((1, "fresh", 70_000), (601, "older", 5_000), (602, "oldest", 30_000)):
+        (tmp_path / name / "0").mkdir(parents=True)
+        (tmp_path / name / "0" / "f").write_bytes(b"x" * size)
+        os.utime(tmp_path / name, (1000 - age, 1000 - age))
+    # Before an upload is staged only age and count: if it fails, every earlier copy stays.
+    upload._prune(tmp_path, 1000)
+    assert len(list(tmp_path.iterdir())) == 3
+    # Once it reached its page, by size too, and never one whose form is open now.
+    upload._prune(tmp_path, 1000, staging=False)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["fresh", "older"]
+    # And the copy just made does not cost another one its place.
+    monkeypatch.setattr(upload, "UPLOAD_KEEP", 2)
+    upload._prune(tmp_path, 1000, staging=False)
+    assert len(list(tmp_path.iterdir())) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_large_copy_goes_once_its_form_is_no_longer_fresh_with_no_later_upload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loop, later, pruned = asyncio.get_running_loop(), [], []
+    monkeypatch.setattr(loop, "call_later", lambda secs, call: later.append((secs, call)))
+    monkeypatch.setattr(loop, "run_in_executor", lambda _pool, *call: pruned.append(call))
+    upload._prune_behind(tmp_path)
+    [(secs, again)] = later
+    assert secs > upload.UPLOAD_FRESH_S and len(pruned) == 1
+    again()
+    assert pruned == [(upload.prune_by_size, tmp_path)] * 2
+
+
+def test_one_upload_takes_two_hundred_mebibytes_in_a_hundred_entries() -> None:
+    assert upload.UPLOAD_MAX_BYTES == 200 * 1024 * 1024
+    assert upload._entries({"path": ["/a"] * 100}) is not None
+    assert upload._entries({"path": ["/a"] * 101}) is None

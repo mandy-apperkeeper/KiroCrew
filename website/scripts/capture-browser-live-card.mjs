@@ -17,8 +17,8 @@ mkdirSync(out, { recursive: true })
 
 const SCENES = [
   ['allow', 'waiting_allow', 'dark'], ['live', 'live', 'dark'], ['hover', 'live', 'dark'], ['takeover', 'in_control', 'dark'],
-  ['done', 'done', 'dark'], ['login', 'login_needed', 'dark'], ['error', 'error', 'dark'],
-  ['live', 'live', 'light'], ['takeover', 'in_control', 'light'], ['done', 'done', 'light'], ['allow', 'waiting_allow', 'light'],
+  ['done', 'done', 'dark'], ['lapsed', 'done', 'dark'], ['script', 'done', 'dark'], ['login', 'login_needed', 'dark'], ['error', 'error', 'dark'],
+  ['live', 'live', 'light'], ['takeover', 'in_control', 'light'], ['done', 'done', 'light'], ['lapsed', 'done', 'light'], ['script', 'done', 'light'], ['allow', 'waiting_allow', 'light'],
   // A read-only app's chat: the same faces with no control that hands the tab over.
   ['live', 'live', 'dark', 'readonly'], ['hover', 'live', 'dark', 'readonly'], ['done', 'done', 'dark', 'readonly'],
   ['live', 'live', 'light', 'readonly'], ['done', 'done', 'light', 'readonly'], ['login', 'login_needed', 'dark', 'readonly'],

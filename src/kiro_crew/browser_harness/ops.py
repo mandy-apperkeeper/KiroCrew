@@ -1402,7 +1402,7 @@ async def _shot_clip(ctx: OpContext, options: dict[str, Any]) -> tuple[list[floa
 
 
 async def _screenshot(ctx: OpContext, args: dict[str, Any]) -> dict[str, Any]:
-    from kiro_crew.browser_harness.ops_shot_options import shot_options
+    from kiro_crew.browser_harness.ops_shot_options import capture, shot_options
 
     options, notes = shot_options(args)
     # A field the person filled through `ask` would be in the pixels (a code, an
@@ -1410,7 +1410,9 @@ async def _screenshot(ctx: OpContext, args: dict[str, Any]) -> dict[str, Any]:
     refused = await _refuse_current_url(ctx)
     if refused is not None:
         return refused
-    blocked = await _screenshot_blocked(ctx)
+    frames = await _frame_check(ctx)
+    cover = await _cover().to_cover(ctx, frames)
+    blocked = await _screenshot_blocked(ctx, frames, covered=bool(cover))
     if blocked is not None:
         return blocked
     await _step(ctx, "Take a screenshot")
@@ -1421,30 +1423,18 @@ async def _screenshot(ctx: OpContext, args: dict[str, Any]) -> dict[str, Any]:
     # The gateway is the directory's only writer, so it bounds it on each write.
     await asyncio.to_thread(prune_snapshots, path.parent, time.time())
     staged = await asyncio.to_thread(_staged_path, ctx, path)
-    if clip is None:
-        # Only what was asked for is passed: no argument leaves today's call as it was.
-        extra = {k: options[k] for k in ("full", "max_dim") if k in options}
-        await ctx.helper("screenshot", path=str(staged), **extra)
-    else:
-        x, y, width, height = clip
-        magnify = SHOT_ZOOM_MAGNIFY if "region" in options else 1.0
-        fit = options.get("max_dim", SHOT_ZOOM_DIM if "region" in options else SHOT_MAX_DIM)
-        await ctx.helper(
-            "screenshot_clip",
-            path=str(staged),
-            x=x,
-            y=y,
-            width=width,
-            height=height,
-            max_dim=fit,
-            magnify=magnify,
-        )
+    covered = await _cover().take(ctx, cover, lambda: capture(ctx, staged, clip, options), notes)
+    if covered is None:
+        return await _screenshot_blocked(ctx, frames) or _cover().refused()
     if not await asyncio.to_thread(staged.exists):
         return refusal("screenshot_error", "the browser wrote no image")
     # Judged again AFTER the capture, as the decision hooks do: a filled field, a
     # cross-origin frame no one can look inside, or a refused page that arrived
     # while the image was taken discards it before the agent can read it.
-    blocked = await _screenshot_blocked(ctx, after=True)
+    frames = await _frame_check(ctx)
+    blocked = await _screenshot_blocked(ctx, frames, after=True, covered=bool(cover))
+    if blocked is None and (not covered or await _cover().to_cover(ctx, frames) != cover):
+        blocked = _cover().refused()
     if blocked is not None:
         if not await asyncio.to_thread(_unlink, staged):
             blocked["error"] += f" The image could not be deleted: {staged}"
@@ -1457,8 +1447,24 @@ async def _screenshot(ctx: OpContext, args: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-async def _screenshot_blocked(ctx: OpContext, *, after: bool = False) -> dict[str, Any] | None:
-    """The refusal ``screenshot`` answers now, or ``None`` when the image may be kept."""
+def _cover() -> Any:
+    """``browser_harness.frame_cover``, resolved at call time: it imports this module."""
+    return importlib.import_module("kiro_crew.browser_harness.frame_cover")
+
+
+async def _screenshot_blocked(
+    ctx: OpContext,
+    frames: tuple[int | None, str],
+    *,
+    after: bool = False,
+    covered: bool = False,
+) -> dict[str, Any] | None:
+    """The refusal ``screenshot`` answers now, or ``None`` when the image may be kept.
+
+    *frames* is :func:`_frame_check`'s answer. *covered*: the frames nobody can look inside
+    are blank in it (``frame_cover``), so only what the page itself holds is judged.
+    """
+    count = _isolated_count if covered else _guard_count
     if after:
         refused = await _refuse_current_url(ctx)
         if refused is not None:
@@ -1468,7 +1474,7 @@ async def _screenshot_blocked(ctx: OpContext, *, after: bool = False) -> dict[st
         if after
         else ""
     )
-    unreadable, why = await _frame_check(ctx)
+    unreadable, why = (0, "") if covered else frames
     if unreadable is None:
         return refusal(
             "secret_check_failed",
@@ -1493,7 +1499,7 @@ async def _screenshot_blocked(ctx: OpContext, *, after: bool = False) -> dict[st
             lead + "the page holds a password or one-time-code field that cannot be "
             "checked for a value, so no screenshot is taken; use snapshot instead",
         )
-    asked = await _guard_count(ctx, "askedValues")
+    asked = await count(ctx, "askedValues")
     if asked is None:
         return refusal(
             "secret_check_failed",
@@ -1508,7 +1514,7 @@ async def _screenshot_blocked(ctx: OpContext, *, after: bool = False) -> dict[st
         )
     # A code typed into a text field named otp/token/cvv during a takeover carries
     # no quick-ask marker, and its digits would be in the pixels.
-    filled = await _guard_count(ctx, "secretValues")
+    filled = await count(ctx, "secretValues")
     if filled is None:
         return refusal(
             "secret_check_failed",

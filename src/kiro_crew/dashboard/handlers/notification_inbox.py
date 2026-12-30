@@ -443,6 +443,7 @@ def _question_items(state: Any) -> list[dict[str, Any]]:
     """One item per question card, from the listing ``GET /api/ask-question/pending`` serves."""
     from kiro_crew.dashboard.handlers.ask_question import pending_question_cards
     from kiro_crew.notifications.bridge_question_note import answerable_options
+    from kiro_crew.validation_parts.ask_question_card import _ASK_MAX_QUESTION_LEN
 
     items: list[dict[str, Any]] = []
     for card in pending_question_cards(state):
@@ -450,6 +451,8 @@ def _question_items(state: Any) -> list[dict[str, Any]]:
         questions = card.get("questions") or []
         first = questions[0] if isinstance(questions, list) and questions else {}
         one_tap = answerable_options(questions)
+        if one_tap is not None and len(one_tap[0]) > _ASK_MAX_QUESTION_LEN:
+            one_tap = None  # a whole script: allowed only where all of it is read
         answer: list[dict] | None = None
         if card.get("ask_id"):
             path = f"/api/ask-question/{quote(str(card['ask_id']), safe='')}/answer"

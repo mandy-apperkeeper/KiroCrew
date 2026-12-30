@@ -123,6 +123,12 @@ class Step:
 _ACTS = itertools.count(1)
 
 
+#: How long a window is kept after the person opened its page in the browser itself.
+IN_BROWSER_S = 15 * 60.0
+#: The most tabs of one session whose typing :meth:`LiveHub.typed` keeps: the newest.
+TYPED_TABS = 32
+
+
 @dataclass
 class LiveSession:
     """Everything the card shows for one session, plus the stream feeding it."""
@@ -242,6 +248,11 @@ class LiveSession:
     #: (:meth:`LiveHub.hold_over`). A poll leaves it; the next claim or turn, or a
     #: hand-back whose words go to chat, clears it.
     hold_handed_back: bool = False
+    #: The hold (its ``parked_until``) that has started its follow-up turn, or whose
+    #: follow-up was called off, so a late poll starts none (``browser_continue``).
+    hold_settled: float = 0.0
+    #: Until when the window waits for a turn that goes on in it (:meth:`LiveHub.resuming`).
+    resumes_until: float = 0.0
     #: A supervisor state (:meth:`LiveHub.set_state`) reported while the person held
     #: the browser, or ``""``. The card stays ``in_control`` until the hand-back,
     #: which publishes this instead of ``live``: only a lock release leaves
@@ -252,6 +263,23 @@ class LiveSession:
     handback_options: list[str] = field(default_factory=list)
     #: The pending quick ask (``browser_harness.quick_ask.QuickAsk``), or ``None``.
     ask: Any = None
+    #: The futures of a step's own cards that wait for the person
+    #: (``handlers/browser_card_ask.py``): the window stays while one does.
+    cards: set[Any] = field(default_factory=set)
+    #: What ran out before the person answered, ``{"id", "kind"}``, or ``None``: the card
+    #: offers to open it again (``dashboard/browser_continue.py``). ``kind`` is an ask's,
+    #: or the op of a step's own card. Cleared by the next ask and the next browser turn.
+    ask_lapsed: dict[str, str] | None = None
+    #: The turn takes no grant of its chat's (a Dashboard card's, an app's): nothing of it goes on
+    #: by itself, since the turn that would is the chat's own.
+    narrow: bool = False
+    #: How many hand-backs sent the person's words to chat (:data:`DELIVERED_CHAT`).
+    chat_words: int = 0
+    #: :attr:`chat_words` when the parked op's hold began.
+    hold_words: int = 0
+    #: The tabs a person or the agent typed into through Kiro Crew, each with the last time
+    #: (epoch ms), to tell text that was not sent yet (:meth:`LiveHub.typed`).
+    typed_ms: dict[str, float] = field(default_factory=dict)
     #: A scoped takeover's rect (x, y, w, h) in viewport CSS pixels: while set, card
     #: input outside it is dropped (:meth:`LiveHub.input_event`). Cleared on release.
     input_rect: tuple[float, float, float, float] | None = None
@@ -374,6 +402,7 @@ def live_event(sess: LiveSession) -> dict[str, Any]:
         # Only once something aimed: older readers see the fields they always had.
         **({"aim": dict(sess.aim)} if sess.aim is not None else {}),
         **({"read_only": True} if sess.read_only else {}),
+        **({"ask_lapsed": dict(sess.ask_lapsed)} if sess.ask_lapsed and not sess.narrow else {}),
     }
 
 
@@ -639,6 +668,7 @@ class LiveHub:
         sess.park_resumed = False
         sess.hold_handed_back = False
         sess.handback_options = []
+        sess.ask_lapsed = None
         # A state queued for the hand-back belongs to the turn that reported it.
         sess.queued_state = ""
         sess.started_at = self._clock()
@@ -990,6 +1020,18 @@ class LiveHub:
         """Something is about to run on this session's page. A read counts too: a new
         document starts its refs over, and a snapshot of it hands them out again."""
         self._session(session_key).acts = next(_ACTS)
+
+    def typed(self, session_key: str) -> None:
+        """Text goes into this session's tab now, the one on its card: the agent's, or the
+        person's."""
+        sess = self._session(session_key)
+        target = sess.stream.target_id if sess.stream is not None else sess.target_id
+        if target:
+            typed = sess.typed_ms
+            typed.pop(target, None)
+            typed[target] = time.time() * 1000
+            while len(typed) > TYPED_TABS:
+                del typed[next(iter(typed))]  # the tab typed into longest ago
 
     def page_mark(self, session_key: str) -> str:
         """Names what this session's browser shows, or ``""`` when it has none or the
@@ -1374,6 +1416,7 @@ class LiveHub:
                 if stream is not None:
                     await stream.set_takeover(False)
 
+            sess.chat_words += said
             await self._release_input(sess, held, stream, lambda: self._fold(sess), _quiet)
             return DELIVERED_CHAT if said else ""
         waiting = sess.parked and self._clock() < sess.parked_until
@@ -1384,6 +1427,7 @@ class LiveHub:
             delivered = DELIVERED_AGENT
         elif said:
             delivered = DELIVERED_CHAT
+            sess.chat_words += 1
         else:
             delivered = ""
         # Words sent to chat clear the flag: no call polling past the end runs behind them.
@@ -1417,6 +1461,7 @@ class LiveHub:
             # Every park is a hold of its own, a re-park after a hand-back too: the
             # shim restarts its own deadline when the op it re-posts is held again.
             sess.parked_until = self._clock() + HOLD_TIMEOUT_S
+            sess.hold_words = sess.chat_words
 
     def hold_over(self, session_key: str) -> bool:
         """The parked op's hold ended, and no hand-back inside it still stands.
@@ -1461,6 +1506,20 @@ class LiveHub:
             return
         sess.handback_options = options
         self._emit(sess)
+
+    async def ask_ran_out(self, session_key: str, lapsed: dict[str, str] | None) -> None:
+        """Set, or with ``None`` drop, what the card offers to open again."""
+        sess = self._sessions.get(session_key)
+        if sess is not None and sess.ask_lapsed != lapsed:
+            sess.ask_lapsed = lapsed
+            await self._emit_now(sess)
+
+    def ask_dropped(self, session_key: str) -> None:
+        """:meth:`ask_ran_out` with ``None``, from a sync caller."""
+        sess = self._sessions.get(session_key)
+        if sess is not None and sess.ask_lapsed is not None:
+            sess.ask_lapsed = None
+            self._emit(sess)
 
     async def ask_changed(self, session_key: str) -> None:
         """Publish the card's ``ask`` field after a quick ask was set, moved or ended."""
@@ -1508,6 +1567,8 @@ class LiveHub:
         # press can take 40 ms) is already one the person is driving (see
         # ``LiveStream.note_input``).
         stream.note_input()
+        if parsed.type == "key" and parsed.action != "up" and (parsed.text or len(parsed.key) == 1):
+            self.typed(session_key)
         async with sess.input_fence:
             if (
                 sess.releasing
@@ -1609,6 +1670,7 @@ class LiveHub:
         async with sess.op_fence:
             if sess.stream is not None:
                 return REOPEN_LIVE
+            sess.seen_at = self._clock()
             if self.recorder is not None:
                 # The reopened view is the same card: it records into the same turn,
                 # which :meth:`close_view` (through ``_fold``) ends again.
@@ -1632,6 +1694,23 @@ class LiveHub:
             if stream is None and self.recorder is not None:
                 self.recorder.turn_ended(session_key)
         return REOPEN_LIVE if stream is not None else REOPEN_LIVE_OFF
+
+    def resumes(self, session_key: str, seconds: float) -> None:
+        """Keep this window for *seconds*, for a turn that goes on in it by itself or a person
+        who opened it in the browser; 0: nobody is to come."""
+        sess = self._sessions.get(session_key)
+        if sess is not None:
+            sess.resumes_until = self._clock() + seconds if seconds else 0.0
+
+    def resuming(self, session_key: str) -> bool:
+        """Whether the window is kept for somebody still to come (:meth:`resumes`)."""
+        sess = self._sessions.get(session_key)
+        return sess is not None and self._clock() < sess.resumes_until
+
+    def seen_for(self, session_key: str) -> float:
+        """Seconds since this card last showed a sign of life on a person's screen."""
+        sess = self._sessions.get(session_key)
+        return self._clock() - sess.seen_at if sess is not None else float("inf")
 
     def _owned_elsewhere(self, session_key: str, target_id: str) -> bool:
         return any(
@@ -1688,6 +1767,7 @@ class LiveHub:
             return False
         try:
             await relay.send("Target.activateTarget", {"targetId": target})
+            self.resumes(session_key, IN_BROWSER_S)  # they read it there, unseen from here
             if stream is not None and stream.session_id:
                 await relay.send("Page.bringToFront", {}, stream.session_id)
         except Exception:

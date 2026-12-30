@@ -84,4 +84,23 @@ describe('QuestionCard with choicesOnly', () => {
     render(<QuestionCard questions={[{ ...plain, choicesOnly: undefined }]} askId="a1" onSubmit={vi.fn()} />)
     expect(screen.getByPlaceholderText('Or type a custom answer...')).toBeTruthy()
   })
+
+  it('shows a script whole, with its lines and its hidden characters', () => {
+    const script = `js if (a) {\n  b()\u202e\n}\n${'x'.repeat(19000)}end`
+    render(<QuestionCard questions={[{ ...browserCard[0], question: script }]} askId="a1" onSubmit={vi.fn()} />)
+    const shown = screen.getByText(/end$/)
+    expect(shown.className).toContain('whitespace-pre-wrap')
+    expect(shown.textContent).toContain('if (a) {\n  b()')
+    expect(shown.textContent).not.toContain('\u202e')
+    expect(shown.textContent!.length).toBeGreaterThan(19000)
+  })
+
+  it('answers a script under its own text', () => {
+    const onSubmit = vi.fn()
+    const script = 'js b()\u202e'
+    render(<QuestionCard questions={[{ ...browserCard[0], question: script }]} askId="a1" onSubmit={onSubmit} />)
+    fireEvent.click(screen.getByText('Allow'))
+    fireEvent.click(screen.getByText('Submit').closest('button')!)
+    expect(onSubmit).toHaveBeenCalledWith({ [script]: 'Allow' })
+  })
 })

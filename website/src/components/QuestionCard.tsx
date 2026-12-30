@@ -8,6 +8,9 @@ import { Badge } from './ui'
 import { i18nT } from '../i18n/t'
 import { ASK_MAX_ANSWER_LEN, NATIVE_MAX_ANSWER_LEN } from '../utils/askQuestionTool'
 import { useLanguageGeneration } from '../i18n/useLanguageGeneration'
+import { showInvisible } from '../utils/invisibleText'
+import { useScrollEdgesY } from '../hooks/useScrollEdges'
+import { edgeAttrs, edgeMask } from './chat-input/CuedScrollBox'
 import type { DraftAnswers } from '../utils/questionAnswers'
 import { useQuestionCard, type Question } from './useQuestionCard'
 
@@ -38,6 +41,8 @@ function QuestionCard({ questions, askId, onSubmit, draftAnswers, onDismiss, bus
   const charsLeftHintAt = Math.floor(answerLimit * 0.9)
   const reduceMotion = useReducedMotion()
   const card = useQuestionCard({ questions, onSubmit, draftAnswers, busy, onDraftChange })
+  // A script taller than its box fades at the edge that hides more of it: its scrollbar is hidden at rest.
+  const [attachScript, scriptEdges, , attachScriptContent] = useScrollEdgesY<HTMLSpanElement>()
   const { page, direction, paged, isLast, selections, questionTextId, selectionRuleId, isAnswered, allAnswered, unansweredCount, firstUnanswered, toggleOption, prevArrowRef, nextArrowRef } = card
   // The hint is the only sign a pasted answer reached this card's cap.
   const customLength = card.customValue.length
@@ -115,7 +120,15 @@ function QuestionCard({ questions, askId, onSubmit, draftAnswers, onDismiss, bus
               never wider than the row. */}
           <div className="flex flex-wrap gap-2 items-start">
             {q.header && <span className="text-[11px] font-semibold uppercase tracking-wider text-accent bg-accent-subtle px-2 py-0.5 rounded mt-px">{q.header}</span>}
-            <span id={questionTextId} className="flex-1 min-w-0 text-[13px] font-medium text-text">{q.question}</span>
+            {/* A browser step's own card shows everything an Allow runs, a whole script
+                at times: it scrolls by itself, so the choices stay in view. */}
+            {q.choicesOnly ? (
+              <span ref={attachScript} id={questionTextId} className={`flex-1 min-w-0 basis-full max-h-[30vh] overflow-y-auto text-[13px] font-medium text-text ${edgeMask(scriptEdges)}`} {...edgeAttrs(scriptEdges)}>
+                <span ref={attachScriptContent} className="block whitespace-pre-wrap [overflow-wrap:anywhere]">{showInvisible(q.question)}</span>
+              </span>
+            ) : (
+              <span id={questionTextId} className="flex-1 min-w-0 text-[13px] font-medium text-text">{q.question}</span>
+            )}
             {/* Top-right pager. Only when there is more than one question: on a
                 single question it would be a permanently disabled pair of arrows
                 next to "1/1", which says nothing and takes the header's width. */}

@@ -1279,6 +1279,7 @@ async def stop_slot_turn_for_person(
     """
     from kiro_crew import crew_pause
     from kiro_crew.dashboard import (
+        browser_continue,
         kept_pause,
         mate_thread_wakes,
         stop_report_hold,
@@ -1298,6 +1299,7 @@ async def stop_slot_turn_for_person(
     runs_held = terminal_run_wake.hold(state, slot) if person else []
     # What the stopped turn, or one before it, put off with `wait` is called off too.
     pauses = kept_pause.hold(state, slot) if person else None
+    owed = browser_continue.forget(state, slot.key) if person else None
     before_stop = (slot._stop_generation, slot._stop_state)
     stop = stop_slot_turn(state, slot, **stop_kwargs)
     try:
@@ -1313,6 +1315,7 @@ async def stop_slot_turn_for_person(
                 stop_report_hold.undo(slot, held)
             terminal_run_wake.undo(runs_held)
             kept_pause.undo(state, pauses)
+            browser_continue.undo(state, slot.key, owed)
         else:
             kept_pause.drop(state, slot, pauses)
         raise
@@ -1323,6 +1326,7 @@ async def stop_slot_turn_for_person(
         terminal_run_wake.undo(runs_held)
         kept_pause.undo(state, pauses)
         pauses = None
+        browser_continue.undo(state, slot.key, owed)
     if held is not None and len(slot._queue) < len(held):
         # An open dashboard still shows the reports the Stop set aside as queued.
         state.push_slots_update()

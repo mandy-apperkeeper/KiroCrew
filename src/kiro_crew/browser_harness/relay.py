@@ -95,10 +95,60 @@ DOC_REMOTE_HOSTS_MAX = 64
 
 #: The commands :meth:`CdpRelay.emulate` sends: the ``set_appearance`` and ``resize`` ops.
 #: The one expression :meth:`CdpRelay.media_playing` evaluates: reads, writes nothing.
-_MEDIA_PLAYING_JS = (
-    "[...document.querySelectorAll('video,audio')].some("
-    "m => !m.paused && !m.ended && !m.muted && m.volume > 0)"
-)
+#: ``null``: nothing plays that it can see, and a player's frame cannot be looked into.
+_MEDIA_PLAYING_JS = """(() => {
+  let blind = false;
+  const plays = (root, depth) => [...root.querySelectorAll("*")].some(el => {
+    const tag = el.localName;
+    if (tag === "video" || tag === "audio")
+      return !el.paused && !el.ended && !el.muted && el.volume > 0;
+    let inner = el.shadowRoot;
+    if (tag === "iframe") {
+      try { inner = el.contentDocument; } catch (e) { inner = null; }
+      if (!inner) blind = true;
+    }
+    return !!inner && depth < 8 && plays(inner, depth + 1);
+  });
+  return plays(document, 0) || (blind ? null : false);
+})()"""
+
+#: The one expression :meth:`CdpRelay.holds_typed_text` evaluates: reads, writes nothing.
+_TYPED_TEXT_JS = """(typed => {
+  const since = typed > performance.timeOrigin;
+  const used = since || (navigator.userActivation || {}).hasBeenActive;
+  const plain = ["text", "search", "url", "tel", "email", "password", "number"];
+  // The browser's own mark of a field somebody edited and left; a script's writes do not set
+  // it, so an ask's fill has one of its own. A field that is locked has none.
+  const marks = CSS.supports("selector(:user-valid)");
+  const edited = el => el.hasAttribute("data-kc-asked") ||
+    (marks && el.willValidate ? el.matches(":user-valid, :user-invalid") : since);
+  const dated = ["date", "time", "datetime-local", "month", "week"];
+  const holds = (root, depth) => [...root.querySelectorAll("*")].some(el => {
+    const tag = el.localName;
+    if (tag === "input" && el.type === "file") return el.files.length > 0;  // set by nobody's key
+    if (!used && !el.shadowRoot && tag !== "iframe" && tag !== "frame") return false;
+    if (tag === "textarea" || (tag === "input" && [...plain, ...dated].includes(el.type)))
+      // A page that writes the value back as its default (most frameworks do) leaves only
+      // that mark to tell, and the focus while the person is still in the field.
+      return el.value !== el.defaultValue || (el.validity || {}).badInput ||
+        ((edited(el) || root.activeElement === el) && el.value.trim() !== "");
+    // An editor has no value it came with: any text in one that somebody used counts.
+    if (el.isContentEditable && !(el.parentElement || {}).isContentEditable)
+      return el.textContent.trim() !== "";
+    let inner = el.shadowRoot;
+    if (tag === "iframe" || tag === "frame") {
+      try { inner = el.contentDocument; } catch (e) { inner = null; }
+      // Nobody can look inside: it counts where something was typed, or it has the focus.
+      if (!inner) return since || (used && root.activeElement === el);
+    }
+    return !!inner && (depth > 7 || holds(inner, depth + 1));
+  });
+  // Focus in a closed shadow root shows as its host, whose fields nobody can read.
+  const host = document.activeElement;
+  const closed = !!host && host !== document.body && host !== document.documentElement &&
+    !host.shadowRoot && !("value" in host) && !host.isContentEditable && host.localName !== "iframe";
+  return holds(document, 0) || (since && closed ? null : false);
+})"""
 
 EMULATE_METHODS = frozenset(
     {
@@ -880,14 +930,33 @@ class CdpRelay:
             self._adopting[target_id] = task
         return task
 
-    async def media_playing(self, target_id: str) -> bool:
+    async def media_playing(self, target_id: str) -> bool | None:
         """Whether an agent tab plays media a person can hear: a fixed read, no input.
 
         Run on the relay's own session of the tab (:meth:`emulate`'s), so the tab the
         chat's worker holds is not moved. Media muted, at volume 0, paused or ended
-        does not count. A tab outside the ledger, or one that does not answer, is not
-        playing.
+        does not count. A tab outside the ledger is not playing. ``None``: it cannot be
+        told, as with another site's player in a frame.
         """
+        value = await self._read_agent_tab(target_id, _MEDIA_PLAYING_JS)
+        return value if isinstance(value, bool) else None
+
+    async def holds_typed_text(self, target_id: str, typed_ms: float) -> bool | None:
+        """Whether an agent tab holds text somebody typed and did not send: a fixed read.
+
+        *typed_ms* is when text last went into the tab through Kiro Crew (epoch ms, 0 for
+        never). Text typed since this document loaded counts while a field holds any; a form
+        that was sent loads another document, or empties the field. Typed in the browser's own
+        window, it shows as a value the page did not come with, or as text in an editor on a
+        page that was used. ``None``: the tab gave no answer.
+        """
+        expression = f"{_TYPED_TEXT_JS}({float(typed_ms)!r})"
+        value = await self._read_agent_tab(target_id, expression, unread=None)
+        return value if isinstance(value, bool) else None
+
+    async def _read_agent_tab(self, target_id: str, expression: str, unread: Any = False) -> Any:
+        """*expression*'s value on the relay's own session of an agent tab; ``False`` for a tab
+        outside the ledger, and *unread* for one the relay could not attach to."""
         if target_id not in self._agent_targets:
             return False
         adopting = self._adopt_once(target_id)
@@ -898,14 +967,14 @@ class CdpRelay:
         adopting.result()
         sid = self._adopted.get(target_id)
         if sid is None:
-            return False
+            return unread
         reply = await self.send(
             "Runtime.evaluate",
-            {"expression": _MEDIA_PLAYING_JS, "returnByValue": True},
+            {"expression": expression, "returnByValue": True},
             sid,
             quiet=True,
         )
-        return (reply.get("result") or {}).get("value") is True
+        return (reply.get("result") or {}).get("value")
 
     async def emulate(self, target_id: str, method: str, params: dict[str, Any]) -> None:
         """Send one :data:`EMULATE_METHODS` command on the relay's own session of an agent tab.

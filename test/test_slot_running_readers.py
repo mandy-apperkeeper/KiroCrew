@@ -159,6 +159,9 @@ def test_running_and_turn_running_slot_readers_are_enumerated() -> None:
                 # So does the turn a finished terminal command or a change card's
                 # outcome starts.
                 ("gateway_wake.py", "free"),
+                # The turn owed after a takeover of the browser is none while a send has
+                # reserved one: that message is the person's word.
+                ("browser_continue.py", "_go_on"),
                 # The app's Bot list reports a reserved thread as busy, like the
                 # owner's roster does.
                 ("handlers/members_app.py", "app_bot_list"),

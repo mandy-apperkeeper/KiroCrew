@@ -21,6 +21,7 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import make_mocked_request
 
+from kiro_crew.browser_harness import budgets
 from kiro_crew.browser_harness import live_hub as hub_mod
 from kiro_crew.browser_harness import ops as harness_ops
 from kiro_crew.browser_harness import windows
@@ -478,7 +479,7 @@ async def test_the_handback_poll_waits_briefly_on_the_release_signal() -> None:
     resp = await mod.api_browser_handback(_request({"session_key": "k"}))
     assert json.loads(resp.body) == {
         "released": True,
-        "hold_timeout_s": mod.HOLD_TIMEOUT_S,
+        "hold_timeout_s": budgets.HOLD_TIMEOUT_S,
         "handed_back": None,
     }
     await hub.claim("k")
@@ -1515,7 +1516,6 @@ async def test_a_fast_op_behind_a_held_lock_answers_browser_busy(
 def test_the_shims_budget_outlasts_the_routes_worst_case() -> None:
     """The tool's HTTP timeout is derived from this route's waits (one module), and is
     strictly longer than their sum, so a "did not answer" can never precede a landing."""
-    from kiro_crew.browser_harness import budgets
     from kiro_crew.mcp_tools import browser as shim
 
     lock_wait = mod.browser_windows.LOCK_WAIT_S
@@ -1526,7 +1526,7 @@ def test_the_shims_budget_outlasts_the_routes_worst_case() -> None:
     assert lock_wait >= mod.SLOW_OP_TIMEOUT_S + mod.SIGN_IN_WORST_S
     # The hold is the shim's, in slices, never in one HTTP call: the gateway's
     # hand-back poll waits far less than the shim's step budget.
-    assert mod.HOLD_TIMEOUT_S == 10 * 60
+    assert budgets.HOLD_TIMEOUT_S == 10 * 60
     assert budgets.HANDBACK_WAIT_S < budgets.HANDBACK_CALL_TIMEOUT_S < 60
     assert shim.FAST_COMMAND_TIMEOUT_SECS > worst_fast
     assert shim.SLOW_COMMAND_TIMEOUT_SECS > worst_slow

@@ -76,6 +76,7 @@ import uuid
 from typing import TYPE_CHECKING, Any
 
 from kiro_crew.browser_harness import ops as harness_ops
+from kiro_crew.browser_harness.daemon_line import expression_fits
 from kiro_crew.browser_harness.op_classes import CARD_OPS
 
 if TYPE_CHECKING:
@@ -98,14 +99,17 @@ _UPLOAD_FIELD = "browser_upload_groups"
 _TRUST_FIELD = "browser_trust_host"
 #: The ask record's field holding the site the tab was on when the card was opened.
 _PAGE_FIELD = "browser_page_host"
+#: Set on a card that a fresh one of the same call takes the place of.
+_REPLACED_FIELD = "browser_card_replaced"
 #: The ``cdp`` methods that answer for the browser and read no tab.
 _WHOLE_BROWSER_METHODS = ("Target.getTargets", "Browser.getVersion")
 #: The ops whose card may offer the "act" site grant: the two that grant lifts
 #: (:func:`site_grant_host`). ``cdp`` and ``http_get`` are never lifted by one.
 _GRANT_OPS = ("upload", "js")
-#: The longest call the card shows. The card shows the whole call, so a longer one
-#: is refused rather than cut: the person must see everything an Allow runs.
-SHOWN_MAX = 500
+#: The longest call the card shows, which scrolls it: as long as a ``js`` script may be
+#: (``raw_ops.EXPRESSION_MAX``) and its first words. The card shows the whole call, so a
+#: longer one is refused rather than cut: the person must see everything an Allow runs.
+SHOWN_MAX = harness_ops.TEXT_CAP + 200
 
 NOBODY_TEXT = (
     "js, cdp, http_get and upload ask the user on a card (not when they trust all tools "
@@ -569,6 +573,21 @@ async def open_card(
             f"the card shows the whole {op} call so the user sees all of it, and this one "
             f"is over {SHOWN_MAX} characters; make it shorter or split it into steps",
         )
+    script = args.get("expression") if op == "js" else None
+    # With room for the host check a site-bound Allow puts before the script.
+    if isinstance(script, str) and not run and len(script) > harness_ops.TEXT_CAP:
+        return harness_ops.refusal(
+            "too_long_for_card",
+            f"a script is at most {harness_ops.TEXT_CAP} characters; make it shorter or split "
+            "it into steps",
+        )
+    sent = shown if op == "cdp" else script
+    if isinstance(sent, str) and not run and not expression_fits(" " * 1024 + sent):
+        return harness_ops.refusal(
+            "too_long_for_card",
+            "the browser takes about 62 KB at most in one call, where a character that is not "
+            "plain ASCII counts six bytes or more; make it shorter or split it into steps",
+        )
     groups: tuple[list[Any], int] | None = None
     if op == "upload":
         from kiro_crew.browser_harness import upload
@@ -640,6 +659,7 @@ async def open_card(
             ):
                 answer = _join(state, reused)
             else:
+                old[_REPLACED_FIELD] = True
                 state.resolve_question(reused, None, reason="expired")
         return answer
     finally:
@@ -746,7 +766,34 @@ async def _open_new_card(
     ask[_UPLOAD_FIELD] = groups
     ask[_TRUST_FIELD] = trust_host
     ask[_PAGE_FIELD] = page_host
+    from kiro_crew.browser_harness import windows
+    from kiro_crew.browser_harness.live_hub import get_live_hub
+
+    sess = get_live_hub().get(slot_key)
+    if sess is not None:
+        sess.cards.add(ask["future"])
+        await get_live_hub().ask_ran_out(slot_key, None)  # this one is what is asked now
+
+    def _settled(done: asyncio.Future[Any]) -> None:
+        if sess is not None:
+            sess.cards.discard(done)
+            windows.touch(slot_key)  # the step comes for its answer now
+        _ran_out(state, slot_key, ask_id, op, ask)
+
+    ask["future"].add_done_callback(_settled)
     return {"ok": False, "code": "needs_approval", "ask_id": ask_id}
+
+
+def _ran_out(state: Any, slot_key: str, ask_id: str, op: str, ask: dict[str, Any]) -> None:
+    """A card nobody answered in its time: the live card offers to open it again."""
+    if ask.get("reason") != "expired" or ask.get(_REPLACED_FIELD):
+        return
+    from kiro_crew.browser_harness.live_hub import get_live_hub
+
+    lapsed = {"id": ask_id, "kind": op}
+    task = asyncio.ensure_future(get_live_hub().ask_ran_out(slot_key, lapsed))
+    state._background_tasks.add(task)
+    task.add_done_callback(state._background_tasks.discard)
 
 
 def approved_upload(state: Any, approval: str) -> tuple[list[Any], int] | None:

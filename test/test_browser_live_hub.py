@@ -591,6 +591,7 @@ async def test_open_in_browser_activates_and_brings_the_target_to_front(hub) -> 
         "chat-1", relay, "tgt", browser="edge", headless=False, stream_factory=FakeStream
     )
     assert await h.open_in_browser("chat-1") is True
+    assert h.resuming("chat-1"), "its window stays while they read it there"
     assert relay.calls == [
         ("Target.activateTarget", {"targetId": "tgt"}, None),
         ("Page.bringToFront", {}, SESSION),

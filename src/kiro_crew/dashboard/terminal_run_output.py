@@ -134,10 +134,11 @@ def _tasks(state: Any) -> dict[asyncio.Task[Any], terminal_run_wake.Run]:
 def drop(state: Any, slot: Any) -> None:
     """Discard the terminal output of *slot*'s conversation, in every tab that shares
     its session, without stopping the commands."""
-    from kiro_crew.dashboard import terminal_run_wake
+    from kiro_crew.dashboard import browser_continue, terminal_run_wake
 
     # A run still going, or one not reported yet, reads this when it ends.
     terminal_run_wake.discard(state, slot)
+    browser_continue.discard(state, slot.key)
     session = terminal_run_wake.session_of(slot)
     for tab in [slot, *(getattr(state, "_slots", None) or {}).values()]:
         if tab is slot or terminal_run_wake.session_of(tab) == session:

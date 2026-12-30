@@ -3,8 +3,9 @@
 Every browser op of a chat runs on that chat's own window: its own daemon owner
 and helper worker (:func:`window_call`), under its own lock, admitted under the
 ``browser.windows.max_open`` cap (:func:`enter`). Different chats' ops run at the
-same time. A window closes when its chat ends (``browser_ops.close_chat_tabs``) or
-after ``browser.windows.idle_minutes`` without an op (:func:`_close_idle`), and
+same time. A window closes when its chat ends (``browser_ops.close_chat_tabs``), when
+another chat needs its place or memory is short (:func:`make_room`), and, where the owner
+set ``browser.windows.idle_minutes``, after that long without an op (:func:`_close_idle`).
 :func:`close_window` frees all of it: the stream, the tabs, the chat's browser
 context under ``per_session``, the worker and the slot.
 
@@ -18,11 +19,12 @@ from __future__ import annotations
 import asyncio
 import importlib
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 from kiro_crew.browser_harness import windows
-from kiro_crew.browser_harness.budgets import LOCK_WAIT_S
+from kiro_crew.browser_harness.budgets import LOCK_WAIT_S, OP_TIMEOUT_S
 from kiro_crew.browser_harness.live_hub import get_live_hub
 from kiro_crew.browser_harness.supervisor import BrowserRestarted
 
@@ -101,7 +103,7 @@ async def enter(key: str, supervisor: Any, state: Any = None) -> dict[str, Any] 
     """Admit *key*'s window and take its lock; the ``browser_busy`` answer if not.
 
     One deadline from arrival, :data:`LOCK_WAIT_S`, covers both waits: for a free
-    window under the cap, then for this chat's own earlier op. The windows of
+    window under the cap (:func:`make_room` closes one that nobody uses), then for this chat's own earlier op. The windows of
     sub-agent and cron runs that have ended are closed first (:func:`reap_ended`),
     so a finished run never holds a slot. A window a close took away while this op
     waited for its lock is admitted again before the op runs. :func:`leave` lets go.
@@ -114,8 +116,17 @@ async def enter(key: str, supervisor: Any, state: Any = None) -> dict[str, Any] 
         # Read on every pass: a wait may outlast the browser it began on.
         return getattr(supervisor, "relay", None)
 
+    def wanted() -> bool:
+        now = live()
+        return not windows.is_open(key, now) and len(windows.open_keys(now)) >= max_open
+
+    async def room() -> bool:
+        return await make_room(live(), keep=key, deadline=deadline, wanted=wanted)
+
     await reap_ended(state, live(), keep=key)
-    full = await windows.admit(key, live(), deadline, max_open, current=live)
+    if not windows.is_open(key, live()):
+        await _relieve(live(), keep=key, deadline=deadline)
+    full = await windows.admit(key, live(), deadline, max_open, current=live, make_room=room)
     if full is not None:
         return _busy(windows.FULL_TEXT.format(n=full))
     lock = windows.window_lock(key)
@@ -126,7 +137,9 @@ async def enter(key: str, supervisor: Any, state: Any = None) -> dict[str, Any] 
         return _busy(windows.BUSY_TEXT)
     if not windows.is_open(key, live()):
         try:
-            full = await windows.admit(key, live(), deadline, max_open, current=live)
+            full = await windows.admit(
+                key, live(), deadline, max_open, current=live, make_room=room
+            )
         except BaseException:
             # A cancel while waiting for a slot: no ``leave`` follows, so let go here.
             lock.release()
@@ -144,7 +157,8 @@ _IDLE_S: dict[str, float] = {}
 
 
 def leave(key: str, relay: Any = None) -> None:
-    """Release *key*'s window lock and restart its idle timer.
+    """Release *key*'s window lock and restart its timer: the owner's idle time, or the
+    look at the memory.
 
     *relay* is the browser the op ran on: a window admitted before the browser was up
     is recorded on it, so it counts, and is closed, like any other.
@@ -152,9 +166,13 @@ def leave(key: str, relay: Any = None) -> None:
     # Touched before the lock goes, so a close queued behind this op sees it ran.
     windows.touch(key, relay)
     windows.clear_media_holds(key)  # an op: the idle periods count again from here
+    get_live_hub().resumes(key, 0)  # the turn that goes on is in its window: ops count from here
     windows.window_lock(key).release()
-    idle_s = _IDLE_S.pop(key, windows.DEFAULT_IDLE_MINUTES * 60.0)
-    windows.arm_idle(key, idle_s, _close_idle)
+    idle_s = _IDLE_S.pop(key, 0.0)
+    if idle_s:
+        windows.arm_idle(key, idle_s, _close_idle)
+    else:
+        windows.arm_idle(key, MEMORY_LOOK_S, _close_if_short)
 
 
 def _held_by(key: str, live: frozenset[str]) -> bool:
@@ -172,7 +190,7 @@ def _ended_run(state: Any, key: str, running_cron: frozenset[str]) -> bool:
     It has ended only when no run in flight browses on *key*: a sub-agent run is
     matched by the session it runs on (a continuation runs on the conversation of
     the run it continues), a cron run by its job. A key the fold shortened cannot be
-    matched to its run, so it is never taken as ended; its idle timer closes it. A
+    matched to its run, so it is never taken as ended; :func:`make_room` closes it. A
     person's chat is never one: it closes its window when the chat ends.
     """
     from kiro_crew.dashboard.state import _SLOT_KEY_KEEP_CHARS
@@ -271,9 +289,12 @@ async def _still_ended(state: Any, key: str, relay: Any, seen: int | None) -> bo
 
 
 def _asking(hub: Any, key: str) -> bool:
-    """Whether *key*'s chat has a quick ask still waiting for the person's answer."""
-    ask = getattr(hub.get(key), "ask", None)
-    return ask is not None and not getattr(ask, "outcome", None)
+    """Whether *key*'s chat has a quick ask, or a step's card, that waits for the person."""
+    sess = hub.get(key)
+    ask = getattr(sess, "ask", None)
+    return (ask is not None and not getattr(ask, "outcome", None)) or bool(
+        getattr(sess, "cards", None)
+    )
 
 
 #: How many idle periods media still playing may hold a window open, in a row. A page
@@ -281,35 +302,45 @@ def _asking(hub: Any, key: str) -> bool:
 MEDIA_HOLD_MAX = 8
 
 
-async def _playing(key: str) -> bool:
+async def _ask_tabs(
+    hub: Any, key: str, relay: Any, ask: Callable[[str], Awaitable[Any]], wait_s: float
+) -> dict[str, Any]:
+    """What each tab of *key* that the agent owns answers to *ask*, all asked at once. An
+    exception stands for a tab that gave no answer in *wait_s*."""
+    owned = set(relay.agent_targets()) if relay is not None else set()
+    targets = [t for t in hub.targets_of(key) if t in owned]
+    answers = await asyncio.gather(
+        *(asyncio.wait_for(ask(t), wait_s) for t in targets), return_exceptions=True
+    )
+    return dict(zip(targets, answers))
+
+
+async def _playing(
+    key: str, wait_s: float = OP_TIMEOUT_S, *, relay: Any = None, unsure: bool = False
+) -> bool:
     """Whether any of *key*'s tabs plays media a person can hear (``media_playing``).
 
     Each tab the chat owns is asked on the relay's own session, so the chat's current
-    tab stays where it is. A tab that does not answer is not playing.
+    tab stays where it is. A tab that does not answer, or cannot tell, counts as
+    *unsure* says.
     """
-    from kiro_crew.browser_harness.budgets import OP_TIMEOUT_S
     from kiro_crew.dashboard.handlers import browser_live
 
-    relay = browser_live._current_relay()
+    relay = relay if relay is not None else browser_live._current_relay()
     ask = getattr(relay, "media_playing", None)
-    if relay is None or not callable(ask):
+    if not callable(ask):
         return False
-    owned = set(relay.agent_targets())
-    for target in get_live_hub().targets_of(key):
-        if target not in owned:
-            continue
-        try:
-            if await asyncio.wait_for(ask(target), OP_TIMEOUT_S):
-                return True
-        except Exception:  # noqa: BLE001 - the tab did not answer: nothing plays there
-            continue
-    return False
+    answers = await _ask_tabs(get_live_hub(), key, relay, ask, wait_s)
+    return any(a is True or (a is not False and unsure) for a in answers.values())
 
 
 async def _close_idle(key: str) -> None:
     """The idle timer fired: close the window, unless it is in use now."""
     hub = get_live_hub()
     _max_open, idle_s = await asyncio.to_thread(windows.limits)
+    if not idle_s:  # the owner took the setting back
+        windows.arm_idle(key, MEMORY_LOOK_S, _close_if_short)
+        return
     if (
         windows.busy(key)
         or hub.in_control(key)
@@ -333,6 +364,172 @@ async def _close_idle(key: str) -> None:
     logger.info("browser: closed the idle window of %s", key)
 
 
+#: How long a window counts as at work after its last op, while its chat's turn goes on or
+#: nobody can tell (a run's window, an app's). Also how long one must be unused before
+#: short memory closes it.
+ACTIVE_S = 15 * 60.0
+#: How long a view keeps its window from :func:`make_room` after the last sign that somebody
+#: has it on a screen.
+KEEP_S = 2 * 3600.0
+#: How often a window looks whether memory is short.
+MEMORY_LOOK_S = 60.0
+#: How long :func:`make_room` waits for one tab's answer: an op waits for it.
+_TAB_ANSWER_S = 2.0
+#: When :func:`_relieve` last looked: one window at a time, so the memory can recover.
+_RELIEVED_AT: list[float] = []
+
+
+def _in_use(hub: Any, key: str) -> bool:
+    """Whether somebody is at *key*'s window now: the person, or its chat's turn."""
+    if hub.in_control(key) or _asking(hub, key) or hub.resuming(key):
+        return True
+    sess, idle = hub.get(key), windows.idle_for(key)
+    if sess is not None and sess.stream is not None and sess.visible:
+        # Somebody watches it, during the turn or in a view opened again after it.
+        if min(idle, hub.seen_for(key)) < KEEP_S:
+            return True
+    if sess is not None and sess.turn_id and sess.turn_over:
+        return False
+    return idle < ACTIVE_S
+
+
+def _tabs(hub: Any, key: str, relay: Any) -> set[str]:
+    """Every tab a close of *key*'s window takes, a popup nobody listed yet included."""
+    from kiro_crew.dashboard.handlers import browser_ops
+
+    browser_ops.claim_popups(hub, key, relay)
+    return set(hub.targets_of(key))
+
+
+async def _unsent(key: str, relay: Any, wait_s: float) -> bool:
+    """Whether a page of *key*'s holds text that was typed there and not sent
+    (``CdpRelay.holds_typed_text``). A tab that gives no answer counts once something was
+    typed in it."""
+    ask = getattr(relay, "holds_typed_text", None)
+    if not callable(ask):
+        return False
+    hub = get_live_hub()
+    sess = hub.get(key)
+    typed: dict[str, float] = dict(sess.typed_ms) if sess is not None else {}
+    answers = await _ask_tabs(hub, key, relay, lambda t: ask(t, typed.get(t, 0.0)), wait_s)
+    return any(a is True or (a is not False and t in typed) for t, a in answers.items())
+
+
+def _left(deadline: float | None) -> float:
+    """How long a tab's answer is waited for before the loop time *deadline*."""
+    if deadline is None:
+        return _TAB_ANSWER_S
+    return min(_TAB_ANSWER_S, deadline - asyncio.get_running_loop().time())
+
+
+#: The name of the lock one :func:`make_room` holds, which no chat's key is.
+_ROOM = "\0room"
+
+
+async def make_room(
+    relay: Any,
+    *,
+    keep: str = "",
+    unused_s: float = 0.0,
+    deadline: float | None = None,
+    wanted: Callable[[], bool] = lambda: True,
+) -> bool:
+    """Close the window nobody used for the longest time; ``False`` when none can go.
+
+    Never one that is in use (:func:`_in_use`), one with text that was not sent
+    (:func:`_unsent`), one that plays something, *keep*, or one used in the last
+    *unused_s*. All of it is judged again under its lock and the takeover fence, and so is
+    whether the place is still *wanted*. One call at a time, and past the loop time
+    *deadline* nothing closes.
+    """
+    hub, lock = get_live_hub(), windows.window_lock(_ROOM)
+    if lock.locked():
+        return False  # the place that call makes may do for this one too
+    async with lock:
+        for key in sorted(windows.open_keys(relay), key=windows.idle_for, reverse=True):
+            if not wanted():
+                return True
+            idle, seen = windows.idle_for(key), windows.uses(key)
+            if key == keep or idle < unused_s or windows.busy(key) or _in_use(hub, key):
+                continue
+            tabs, unsure = _tabs(hub, key, relay), idle < ACTIVE_S
+            if await _playing(key, _left(deadline), relay=relay, unsure=unsure):
+                continue
+            if await _unsent(key, relay, _left(deadline)) or windows.busy(key):
+                continue
+            if _left(deadline) <= 0:
+                return False
+
+            async def needed(key: str = key, tabs: set[str] = tabs, unsure: bool = unsure) -> bool:
+                # The awaits first: what follows them is judged with nothing in between.
+                wait_s = _left(deadline)
+                return (
+                    wait_s <= 0
+                    or await _unsent(key, relay, wait_s)
+                    or await _playing(key, _left(deadline), relay=relay, unsure=unsure)
+                    or _left(deadline) <= 0
+                    or windows.window_lock(key).users > 1  # an op of its chat waits for it
+                    or not wanted()
+                    or _in_use(hub, key)
+                    or _tabs(hub, key, relay) != tabs
+                )
+
+            try:
+                async with windows.window_lock(key):
+                    if not windows.is_open(key, relay) or windows.uses(key) != seen:
+                        continue
+                    if not await close_window(key, unless=needed):
+                        continue
+            except Exception:  # noqa: BLE001 - another chat's op is waiting; the slot is freed
+                logger.warning(
+                    "browser: closing the unused window of %s failed", key, exc_info=True
+                )
+            logger.info("browser: closed the window of %s, unused for %.0f s", key, idle)
+            return True
+    return False
+
+
+def _memory_short() -> bool:
+    """BLOCKING. Whether the computer is short of memory: the macOS kernel's own word, or
+    elsewhere the figure every other part of Kiro Crew calls critical."""
+    from kiro_crew import resource_status
+
+    level = resource_status.read_memory_pressure_level()
+    if level is not None:
+        return resource_status.pressure_level_held(level)
+    return resource_status.probe().posture == resource_status.POSTURE_CRITICAL
+
+
+async def _relieve(relay: Any, *, keep: str = "", deadline: float | None = None) -> None:
+    """While memory is short, close one window that was not used for :data:`ACTIVE_S`. Asked
+    once per :data:`MEMORY_LOOK_S`, whoever asks."""
+    now = time.monotonic()
+    if _RELIEVED_AT and now - _RELIEVED_AT[0] < MEMORY_LOOK_S:
+        return
+    if all(k == keep or windows.idle_for(k) < ACTIVE_S for k in windows.open_keys(relay)):
+        return
+    _RELIEVED_AT[:] = [now]  # before the wait: two looks at once would close two
+    try:
+        if await asyncio.to_thread(_memory_short):
+            await make_room(relay, keep=keep, unused_s=ACTIVE_S, deadline=deadline)
+    except Exception:  # noqa: BLE001 - an unreadable figure closes nothing
+        logger.debug("browser: the memory could not be read", exc_info=True)
+
+
+async def _close_if_short(key: str) -> None:
+    """The look at the memory of *key*'s window; it goes on for as long as that is open, or
+    until the owner sets an idle time, which counts from the window's last op."""
+    _max_open, idle_s = await asyncio.to_thread(windows.limits)
+    if idle_s:
+        windows.arm_idle(key, idle_s - windows.idle_for(key), _close_idle)
+        return
+    relay = windows.relay_of(key)
+    if not windows.is_open(key, relay):
+        return  # its browser is gone; the next op looks again
+    await _relieve(relay)
+    windows.arm_idle(key, MEMORY_LOOK_S, _close_if_short)
+
+
 def running_supervisor() -> Any:
     """The gateway's supervisor when its browser is up, else ``None``. Starts nothing."""
     from kiro_crew.config.paths import config_dir
@@ -344,18 +541,24 @@ def running_supervisor() -> Any:
     return sup.get_supervisor(config_dir())
 
 
-async def close_window(key: str, *, unless_in_control: bool = False) -> bool:
+async def close_window(
+    key: str,
+    *,
+    unless_in_control: bool = False,
+    unless: Callable[[], Awaitable[bool]] | None = None,
+) -> bool:
     """Close *key*'s window: stream, tabs, context, worker and slot. Under its lock.
 
     It holds the takeover fence (``LiveHub.op_fence``) throughout, so a person's
     claim either lands first or is refused once this is done (``window_closing``).
-    With *unless_in_control*, a window the person holds is kept: ``False``.
+    With *unless_in_control*, a window the person holds is kept: ``False``. So is one
+    *unless* says yes for, asked with the fence held.
     Best effort beside a close that already committed; the slot is freed whatever
     fails, so a broken window never holds the cap.
     """
     hub = get_live_hub()
     async with hub.op_fence(key):
-        if unless_in_control and hub.in_control(key):
+        if (unless_in_control and hub.in_control(key)) or (unless is not None and await unless()):
             return False
         hub.window_closing(key)
         await _close_fenced(hub, key)
@@ -428,4 +631,12 @@ async def reporting_tabs(
     ]
 
 
-__all__ = ["close_window", "enter", "leave", "reporting_tabs", "running_supervisor", "window_call"]
+__all__ = [
+    "close_window",
+    "enter",
+    "leave",
+    "make_room",
+    "reporting_tabs",
+    "running_supervisor",
+    "window_call",
+]

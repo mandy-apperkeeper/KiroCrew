@@ -22,11 +22,12 @@ that did not ask for it.
 
 How many windows may be open at once is ``browser.windows.max_open``
 (:func:`limits`). A window is open from its chat's first admitted op until it is
-closed: its chat ends (``browser_ops.close_chat_tabs``), it sat idle for
-``browser.windows.idle_minutes`` (:func:`arm_idle`), or the browser it lived in went
-away (an entry on a relay other than the running one is not counted). Past the cap an op waits, within
-the route's one bounded wait, for a window to close, then answers ``browser_busy``
-with :data:`FULL_TEXT`.
+closed: its chat ends (``browser_ops.close_chat_tabs``), another chat needs the place
+or memory is short (``browser_windows.make_room``: the longest unused first), the time
+an owner set in ``browser.windows.idle_minutes`` passed (none by default,
+:func:`arm_idle`), or the browser it lived in went away (an entry on a relay other than
+the running one is not counted). Past the cap an op makes room, or waits for it within
+the route's one bounded wait, then answers ``browser_busy`` with :data:`FULL_TEXT`.
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any
 
+from kiro_crew.browser_harness import keys
 from kiro_crew.browser_harness.retiring_lock import RetiringLock
 from kiro_crew.browser_harness.retiring_lock import busy as _busy
 from kiro_crew.browser_harness.retiring_lock import lock_for
@@ -52,16 +54,33 @@ logger = logging.getLogger(__name__)
 OWNER_PREFIX = "kc-"
 _OWNER_HASH_CHARS = 20
 
-#: The defaults ``browser.windows`` falls back on when the setting cannot be read.
+#: The default ``browser.windows.max_open`` falls back on when the setting cannot be read.
 DEFAULT_MAX_OPEN = 4
-DEFAULT_IDLE_MINUTES = 15
+#: How often an op past the cap looks again for a window that can make room.
+ROOM_LOOK_S = 2.0
+#: The ops that put text into a page (``LiveHub.typed``): it may be waiting to be sent.
+TYPING_OPS = frozenset({"type", "fill", "paste"})
+
+
+def puts_text(op: str, args: dict[str, Any]) -> bool:
+    """Whether the op can leave text in a field: a key only when it is a character, and a
+    ``reflex`` only with something to type."""
+    if op == "reflex":
+        names = args.get("keys")
+        typed = isinstance(names, list) and any(isinstance(k, str) and len(k) == 1 for k in names)
+        return typed or bool(args.get("type") or args.get("values"))
+    if op == "press_key":
+        command = keys.modifier_mask(args.get("modifiers")) & keys.NON_TEXT_MODIFIERS
+        return len(str(args.get("key") or "")) == 1 and not command  # Ctrl+C types nothing
+    return op in TYPING_OPS
+
 
 #: What an op past the window cap answers, after its bounded wait.
 FULL_TEXT = (
     "the browser already has {n} chat windows open, the most browser.windows.max_open "
-    "allows; another chat's window closes when that chat ends or sits idle for "
-    "browser.windows.idle_minutes. Try again in a minute, or raise the limit in "
-    "Settings -> Browser"
+    "allows, and none of them can be closed now: its chat is at work in it, a person holds "
+    "or watches it, it plays something, or it holds text that was typed and not sent. Try "
+    "again in a minute, or raise the limit in Settings -> Browser"
 )
 #: What an op answers when its own chat's earlier op holds the window past the wait.
 BUSY_TEXT = "an earlier browser step of this chat is still running in its window"
@@ -76,7 +95,7 @@ def owner_for(key: str) -> str:
 
 
 def limits() -> tuple[int, float]:
-    """``browser.windows`` ``max_open`` and the idle timeout in seconds, read fresh.
+    """``browser.windows`` ``max_open`` and the idle time in seconds (0: none), read fresh.
 
     The defaults when the setting cannot be read: an unreadable file must not stop
     browsing, and the defaults neither widen nor narrow what a chat may reach.
@@ -85,9 +104,9 @@ def limits() -> tuple[int, float]:
         from kiro_crew.config import KiroCrewConfig
 
         windows = KiroCrewConfig.load().browser.windows
-        return windows.max_open, windows.idle_minutes * 60.0
+        return windows.max_open, (windows.idle_minutes or 0) * 60.0
     except Exception:  # noqa: BLE001 - an unreadable setting keeps the defaults
-        return DEFAULT_MAX_OPEN, DEFAULT_IDLE_MINUTES * 60.0
+        return DEFAULT_MAX_OPEN, 0.0
 
 
 @dataclass
@@ -125,15 +144,25 @@ def busy(key: str) -> bool:
     return _busy(_LOCKS, key)
 
 
-def _alive(window: _Window, relay: Any) -> bool:
+def _browser(window: _Window) -> Any:
     ref = window.relay
-    held = ref() if isinstance(ref, weakref.ref) else ref
+    return ref() if isinstance(ref, weakref.ref) else ref
+
+
+def _alive(window: _Window, relay: Any) -> bool:
+    held = _browser(window)
     return held is not None and held is relay and not getattr(held, "closed", False)
 
 
 def open_keys(relay: Any) -> list[str]:
     """The keys whose windows are open on *relay*, the browser up now."""
     return [k for k, w in _OPEN.items() if _alive(w, relay)]
+
+
+def relay_of(key: str) -> Any:
+    """The browser *key*'s window is on, or ``None``."""
+    window = _OPEN.get(key)
+    return _browser(window) if window is not None else None
 
 
 def is_open(key: str, relay: Any) -> bool:
@@ -154,6 +183,7 @@ async def admit(
     deadline: float,
     max_open: int,
     current: Callable[[], Any] | None = None,
+    make_room: Callable[[], Awaitable[bool]] | None = None,
 ) -> int | None:
     """Count *key*'s window as open on *relay*; ``None`` once it is, else the cap.
 
@@ -161,8 +191,9 @@ async def admit(
     pass, so an op that waited across a browser restart judges the windows against
     the new browser and never drops the windows recorded on it.
 
-    A window already open is admitted at once. A new one waits, until the loop time
-    *deadline*, for a slot under *max_open*; windows on another relay than *relay*
+    A window already open is admitted at once. For a new one past *max_open*,
+    *make_room* closes another one, and answers whether it did; while it cannot, the op
+    waits for a slot until the loop time *deadline*. Windows on another relay than *relay*
     (a browser that restarted) are dropped as they are found, and a window admitted
     before any browser was up is recorded on *relay*. Such a window is never stale:
     while no browser is up it keeps its slot, so two chats that start together both
@@ -182,9 +213,13 @@ async def admit(
             if window is None:
                 _OPEN[key] = _Window(relay=_ref(relay), last_used=time.monotonic())
             return None
+        if make_room is not None and await make_room():
+            continue
         remaining = deadline - loop.time()
         if remaining <= 0:
             return len(_OPEN)
+        if make_room is not None:
+            remaining = min(remaining, ROOM_LOOK_S)
         waiter: asyncio.Future[None] = loop.create_future()
         _WAITERS.append(waiter)
         try:

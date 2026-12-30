@@ -101,8 +101,6 @@ from kiro_crew.browser_harness.budgets import (
     CHANGE_REPORT_S,
     DECISION_HEADROOM_S,
     ENSURE_TIMEOUT_S,
-    HANDBACK_WAIT_S,
-    HOLD_TIMEOUT_S,
     OP_TIMEOUT_S,
     SIGN_IN_WORST_S,
     SLOW_OP_TIMEOUT_S,
@@ -134,7 +132,9 @@ from kiro_crew.browser_harness.supervisor import (
 )
 from kiro_crew.browser_harness.upload_copy import COPY_ARG
 from kiro_crew.config.paths import config_dir
+from kiro_crew.dashboard import browser_continue
 from kiro_crew.dashboard.handlers import browser_windows
+from kiro_crew.dashboard.handlers.browser_handback import api_browser_handback  # noqa: F401
 from kiro_crew.dashboard.handlers.browser_op_pin import other_contexts, pin_to_judged_browser
 from kiro_crew.dashboard.handlers.browser_own_origins import _own_origins
 from kiro_crew.dashboard.handlers.browser_policy import browse_refusal
@@ -1343,6 +1343,7 @@ async def run_browser_op(
         # turn the Bot has open and never opens one, since nothing would end it,
         # and opening one would wipe what the person said for the Bot.
         _open_turn(hub, key)
+        browser_continue.began(state, key)
     try:
         supervisor = await _supervisor(hub, key)
     except BrowsingDenied:
@@ -1597,66 +1598,6 @@ def _held(
     return body, 200
 
 
-async def api_browser_handback(request: web.Request) -> web.Response:
-    """POST /api/browser/handback -- has the person handed the browser back yet?
-
-    The parked ``browser`` tool's poll while the person is in control. Same trust
-    class as ``/api/browser/op`` (internal secret, strict path). Body
-    ``{"session_key": str, "options"?: [str]}`` (``options``: up to four short
-    hand-back choices the parked op offers the person). Waits at most
-    ``HANDBACK_WAIT_S`` on the hub's release signal (a short long-poll, so a release
-    lands within a second or two of the Esc) and answers ``{"released": bool}``,
-    plus, once released, ``handed_back``: ``{"choice", "note"}`` the person gave as
-    they handed back, or ``null``. That is the person's own words from the card's
-    hand-back bar; a poll never carries anything read from the page.
-    """
-    if request.get("internal_auth") is not True:
-        _audit(request, "denied", "internal-secret authentication required")
-        return web.json_response({"error": "loopback only", "code": "loopback_only"}, status=403)
-    try:
-        body = await request.json()
-    except Exception:
-        body = None
-    session_key = body.get("session_key") if isinstance(body, dict) else None
-    if not isinstance(session_key, str) or not session_key:
-        return web.json_response(
-            {"error": "session_key required", "code": "session_key_required"}, status=400
-        )
-    if (mismatched := await session_key_refusal(request, session_key)) is not None:
-        return mismatched
-    # A deny ends a parked op: the tool reads the code and stops waiting.
-    denied = await browse_refusal(session_key=session_key, audit=False)
-    if denied is not None:
-        return denied
-    hub = get_live_hub()
-    key = live_session_key(session_key)
-    if "options" in body:
-        # The parked op's own hand-back choices, shown on the card's hand-back bar.
-        hub.set_handback_options(key, body.get("options"))
-    released = await hub.wait_for_release(key, HANDBACK_WAIT_S)
-    if hub.hold_over(key):
-        # The hub's hold ended with no hand-back inside it standing: what the person
-        # said since went to chat, so the op stops here instead of running behind
-        # it. A note given to this op before it was taken back again still reaches
-        # it here. The end is left in place, so every call parked in this session
-        # hears it.
-        said = hub.take_handback(key)
-        return web.json_response(
-            {
-                "released": False,
-                "hold_over": True,
-                "hold_timeout_s": HOLD_TIMEOUT_S,
-                "handed_back": said,
-            }
-        )
-    answer: dict[str, Any] = {"released": released, "hold_timeout_s": HOLD_TIMEOUT_S}
-    if released:
-        hub.handback_seen(key)
-        # What the person said as they handed back: their own words, never page content.
-        answer["handed_back"] = hub.take_handback(key)
-    return web.json_response(answer)
-
-
 async def _fenced_op(
     request: web.Request,
     hub: LiveHub,
@@ -1834,6 +1775,8 @@ async def _bound_op(
                         _audit(request, "denied", run_budget.CODE)
                         return stopped
             hub.page_used(key)
+            if windows.puts_text(op, args):
+                hub.typed(key)
             task = asyncio.ensure_future(
                 browser_sign_in.run_op(op, args, ctx, supervisor, caller_key)
             )

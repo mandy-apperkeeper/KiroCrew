@@ -6,14 +6,15 @@
  * scene needs no gateway, no relay and no Chrome. The card, its views, the
  * canvas painter, the stylesheet and the theme tokens are the shipped ones.
  *
- * Scenes: ?scene=allow | live | hover | takeover | done | login | error
+ * Scenes: ?scene=allow | live | hover | takeover | done | lapsed | script | login | error
  * Add &readonly=1 for a read-only app's chat (no Take over, Open live or Open in),
  * &sheet=1 to open the big view on the live turn, and &hint=1 to open its "Read only" hint.
  * Theme:  &theme=dark|light
  *
  * `hover` is the live card with the hover overlay forced on (the harness adds a
  * class the overlay also answers to), since a headless pointer hover is not a
- * reliable thing to screenshot.
+ * reliable thing to screenshot. `lapsed` is a finished card whose ask ran out, and
+ * `script` the card of a step that runs a long script, under it.
  */
 import { createRoot } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
@@ -22,6 +23,7 @@ import { initI18n } from '../src/i18n'
 import { browserLiveStore } from '../src/hooks/useBrowserLive'
 import { browserStageStore } from '../src/hooks/useBrowserLive.stage'
 import type { DecodedBrowserFrame } from '../src/hooks/useBrowserLive.frame'
+import QuestionCard from '../src/components/QuestionCard'
 import BrowserLiveCard from '../src/pages/chat/BrowserLiveCard'
 import '../src/index.css'
 
@@ -109,9 +111,11 @@ async function seed() {
       browserLiveStore.applyEvent({ ...base, state: 'waiting_allow', title: '', steps: [] })
       return false
     case 'done':
+    case 'lapsed':
+    case 'script':
       browserLiveStore.applyEvent({ ...base, state: 'live', steps: steps(5), step: { index: 5, label: 'Screenshot' } })
       for (let i = 1; i <= 6; i++) browserLiveStore.applyFrame(await mockFrame(i, i > 3))
-      browserLiveStore.applyEvent({ ...base, state: 'done', steps: STEPS.map(label => ({ label, status: 'done' })) })
+      browserLiveStore.applyEvent({ ...base, state: 'done', steps: STEPS.map(label => ({ label, status: 'done' })), ...(scene === 'lapsed' ? { ask_lapsed: { id: 'a1', kind: 'credentials' } } : {}) })
       return true
     case 'error':
       browserLiveStore.applyEvent({ ...base, state: 'live', steps: steps(2), step: { index: 2, label: 'Draw the walls' } })
@@ -133,16 +137,24 @@ async function seed() {
   }
 }
 
+const STEP_CARD = {
+  header: 'Browser js',
+  question: `js ${Array.from({ length: 60 }, (_, i) => `const row${i} = document.querySelectorAll('tr')[${i}]\n  ?.textContent.trim()`).join('\n')}`,
+  options: [{ label: 'Allow', description: 'This step runs a script that can read and change anything the page shows.' }, { label: 'Deny' }],
+  multiSelect: false, choicesOnly: true,
+}
+
 function App({ running }: { running: boolean }) {
   return (
     <div data-capture-root style={{ padding: 24, background: 'var(--bg)', minHeight: '100vh', ['--mc-content-width' as string]: '760px' }}>
       <BrowserLiveCard sessionKey={S} anchorKey="call:capture" anchorTs={Date.now()} running={running} />
+      {scene === 'script' && <QuestionCard askId="a1" questions={[STEP_CARD]} onSubmit={() => {}} />}
     </div>
   )
 }
 
 const hadFrame = await seed()
-const running = scene !== 'done' && scene !== 'error'
+const running = scene !== 'done' && scene !== 'lapsed' && scene !== 'script' && scene !== 'error'
 createRoot(document.getElementById('root')!).render(<MemoryRouter><App running={running} /></MemoryRouter>)
 
 // A frame drawn once the canvas has mounted and subscribed: the first frame is

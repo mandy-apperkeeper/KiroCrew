@@ -52,13 +52,16 @@ async def test_each_chat_window_has_its_own_owner_that_names_no_chat() -> None:
 async def test_the_window_settings_are_held_to_their_range() -> None:
     from kiro_crew.config.sections_browser import BrowserWindowsConfig
 
-    assert BrowserWindowsConfig.from_raw(None) == BrowserWindowsConfig(4, 15)
+    assert BrowserWindowsConfig.from_raw(None) == BrowserWindowsConfig(4, None)
     assert BrowserWindowsConfig.from_raw({"max_open": 0, "idle_minutes": 99999}) == (
         BrowserWindowsConfig(1, 24 * 60)
     )
     assert BrowserWindowsConfig.from_raw({"max_open": "x", "idle_minutes": True}) == (
-        BrowserWindowsConfig(4, 15)
+        BrowserWindowsConfig(4, None)
     )
+    # An owner's own time counts as it did; 0 is no time.
+    assert BrowserWindowsConfig.from_raw({"idle_minutes": 15}).idle_minutes == 15
+    assert BrowserWindowsConfig.from_raw({"idle_minutes": 0}).idle_minutes is None
 
 
 # ── per-owner workers in the supervisor ──
@@ -770,7 +773,7 @@ async def test_an_idle_close_waits_for_a_quick_ask_still_open(
         return True
 
     monkeypatch.setattr(browser_windows, "close_window", _close)
-    monkeypatch.setattr(windows, "limits", lambda: (4, 0.0))
+    monkeypatch.setattr(windows, "limits", lambda: (4, 0.001))
     relay = _Relay()
     hub = hub_mod.get_live_hub()
     hub.bind_target("asking", "T1")
@@ -808,7 +811,7 @@ async def test_an_idle_window_closes_and_one_in_use_is_kept(
         return True
 
     monkeypatch.setattr(browser_windows, "close_window", _close)
-    monkeypatch.setattr(windows, "limits", lambda: (4, 0.0))
+    monkeypatch.setattr(windows, "limits", lambda: (4, 0.001))
     relay = _Relay()
     loop = asyncio.get_running_loop()
     for key in ("idle", "busy"):
@@ -846,7 +849,7 @@ async def test_an_idle_close_keeps_a_window_while_any_of_its_tabs_plays(
     relay = _PlayRelay()
     monkeypatch.setattr(browser_windows, "close_window", _close)
     monkeypatch.setattr(browser_live, "_current_relay", lambda: relay)
-    monkeypatch.setattr(windows, "limits", lambda: (4, 0.0))
+    monkeypatch.setattr(windows, "limits", lambda: (4, 0.001))
     hub = hub_mod.get_live_hub()
     hub.bind_target("chat-a", "T-video")
     hub.bind_target("chat-a", "T-page")  # the chat moved on; the video plays behind
@@ -878,7 +881,7 @@ async def test_media_holds_a_window_for_a_bounded_number_of_idle_periods(
     relay = _LoopRelay()
     monkeypatch.setattr(browser_windows, "close_window", _close)
     monkeypatch.setattr(browser_live, "_current_relay", lambda: relay)
-    monkeypatch.setattr(windows, "limits", lambda: (4, 0.0))
+    monkeypatch.setattr(windows, "limits", lambda: (4, 0.001))
     hub_mod.get_live_hub().bind_target("chat-a", "T-loop")
     assert await windows.admit("chat-a", relay, asyncio.get_running_loop().time(), 4) is None
     for _ in range(browser_windows.MEDIA_HOLD_MAX):

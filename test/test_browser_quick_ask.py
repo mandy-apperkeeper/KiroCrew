@@ -1043,6 +1043,66 @@ async def test_human_check_done_esc_and_timeout() -> None:
     assert not hub.in_control(KEY)
 
 
+@pytest.mark.parametrize("args", [CREDS, HUMAN, {"kind": "credentials", "reason": "Sign in"}])
+async def test_every_ask_waits_ten_minutes_and_ten_more_from_a_takeover_for_it(
+    args: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page = FakePage()
+    page.add("e9", tag="iframe", rect=[0, 0, 50, 50])
+    _login(page)
+    _hub, _rec, ask = await _asked(page, dict(args))
+    now = asyncio.get_running_loop().time()
+    assert ask.deadline - now == pytest.approx(600, abs=30)
+    if ask.spec.takes_over:
+        ask.deadline = now + 300  # half of it has passed
+        assert (await _answer({"ask_id": ask.id, "action": "take_over"}))[0] == 200
+        assert ask.deadline - now == pytest.approx(600, abs=30)
+
+
+async def test_an_ask_that_ran_out_can_be_opened_again_from_the_card(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from kiro_crew.dashboard import browser_continue
+
+    owed: list[tuple[str, str]] = []
+    refused = ["usage_limit"]
+    monkeypatch.setattr(
+        browser_continue,
+        "ask_again",
+        lambda _state, key, kind: owed.append((key, kind)) or refused[0],
+    )
+    page = FakePage()
+    _login(page)
+    hub, _rec, ask = await _asked(page, dict(CREDS))
+    assert "ask_lapsed" not in lh.live_event(hub.get(KEY))  # type: ignore[arg-type]
+    ask.deadline = 0.0
+    assert (await _poll(ask.id))["outcome"] == "timed_out"
+    hub.turn_ended(KEY)
+    wire = lh.live_event(hub.get(KEY))  # type: ignore[arg-type]
+    assert wire["ask"] is None and wire["ask_lapsed"] == {"id": ask.id, "kind": "credentials"}
+    assert (await _answer({"ask_id": "another", "action": "reopen"}))[0] == 409
+    assert (await _answer({"ask_id": ask.id, "action": "reopen"}))[0] == 409
+    refused[0] = ""
+    status, out, _ = await _answer({"ask_id": ask.id, "action": "reopen"})
+    assert (status, out) == (200, {"ok": True}) and owed == [(KEY, "credentials")] * 2
+    # The turn that starts takes it from the card (``test_browser_continue``).
+    assert "ask_lapsed" in lh.live_event(hub.get(KEY))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("ends", ["next_turn", "next_ask"])
+async def test_what_the_agent_does_next_drops_the_offer(ends: str) -> None:
+    page = FakePage()
+    _login(page)
+    hub, _rec, ask = await _asked(page, dict(CREDS))
+    ask.deadline = 0.0
+    await _poll(ask.id)
+    if ends == "next_turn":
+        hub.turn_started(KEY, "t9")
+    else:
+        assert (await browser_ask.run_ask(hub, KEY, dict(CREDS)))["ok"] is True
+    assert hub.get(KEY).ask_lapsed is None  # type: ignore[union-attr]
+
+
 async def _asked_again(hub: lh.LiveHub, page: FakePage) -> tuple[None, None, Any]:
     out = await browser_ask.run_ask(hub, KEY, dict(HUMAN))
     assert out["ok"] is True and "ask_id" in out, out
