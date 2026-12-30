@@ -70,7 +70,7 @@ const chatRow = {
 
 /** `GET /api/computer-use/desktop-agent`, as `readDesktopAgentState` reads it. */
 const agentState = (run = {}, more = {}) => ({
-  available: true, reason: '', screenshots: false, speak_replies: false, preview: true,
+  available: true, reason: '', screenshots: true, speak_replies: false, preview: true,
   slot: SLOT, session_key: 'session-1',
   run: { state: 'idle', reason: '', target_app: '', ...run },
   ...more,
@@ -394,7 +394,7 @@ const cuConfig = (over = {}) => ({
   allowed_apps: [], extra_denied_apps: [],
   permissions: { accessibility: 'missing', screen_recording: 'missing', responsible: { kind: 'app', name: 'Kiro Crew' } },
   limits: { max_tree_nodes: [1, 5000], screenshot_max_px: [320, 4096] },
-  desktop_agent_screenshots: false,
+  desktop_agent_screenshots: true,
   ...over,
 })
 const cuSetup = enabled => ({

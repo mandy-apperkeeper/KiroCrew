@@ -93,6 +93,10 @@ html[data-desktop-agent-island] [data-ring="paused"] circle {
   stroke: var(--warn);
   stroke-dasharray: 2.5307 2.5307;
 }
+html[data-desktop-agent-island] [data-ring="waiting"] circle {
+  stroke-dasharray: 0 6.074;
+  stroke-linecap: round;
+}
 html[data-desktop-agent-island] [data-ring="stopping"] circle {
   stroke: var(--muted);
   stroke-dasharray: 2.5307 2.5307;

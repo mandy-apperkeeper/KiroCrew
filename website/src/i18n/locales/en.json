@@ -10389,6 +10389,7 @@
       "status_unavailable": "Not available on this Mac",
       "status_paused": "Paused",
       "status_working_in": "Working in {{app}}",
+      "status_waiting_in": "Goes on when you stop using {{app}}",
       "status_working": "Working",
       "status_stopping": "Stopping",
       "status_stopped": "Stopped",

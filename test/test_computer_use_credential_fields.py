@@ -608,6 +608,6 @@ class TestEveryTextThatLeaves:
         assert texts == {*self._SENT, *self._KEPT_HERE}
         rows = {field.name for field in dataclasses.fields(structured.Row)}
         assert rows == {
-            *("index", "role", "subrole", "words", "label", "held", "name", "actions"),
+            *("index", "role", "subrole", "words", "name", "actions"),
             *("enabled", "secure", "toggles", "on"),
         }, "a new field of a structured row needs its place in the test above"

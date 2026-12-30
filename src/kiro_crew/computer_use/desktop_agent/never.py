@@ -1,18 +1,18 @@
 """What a fast desktop run never does, whatever the decision model answers.
 
-Code decides these, from closed lists, before a request goes out and again before a move
-is made:
+Code decides these, from closed lists, before the decision model is asked about a move:
 
 * **apps** (:func:`app_refused`): the ones that hold settings, passwords, purchases or
   installs, and every terminal a launch refuses (``launch_macos.is_terminal``);
-* **a request or a control that names an act that is hard to take back**
-  (:func:`names_hard_act`): sending, buying, deleting, signing in or out, granting,
-  installing. A request that does goes to the ordinary turn, and a control that does
-  stops the run;
+* **a control that names an act that is hard to take back** (:func:`names_hard_act`):
+  sending, buying, deleting, signing in or out, granting, installing;
 * **a control that only answers a question** ("OK", "Continue"), or starts a call, a print
   or the like (:func:`control_refused`): what it agrees to stands elsewhere in the window;
 * **a window with a password field** is refused by the loop from the window itself
   (``structured.Window.secure``).
+
+A run that meets such a control hands over to the agent, which goes on under the chat's own
+mode. Nobody looks for these words in the request: what it leads to is judged at each control.
 
 The lists are strict on purpose: a word in them that means something harmless costs the
 person speed and nothing else. They hold the languages the dashboard speaks. A control
@@ -164,7 +164,7 @@ _ANSWERS: frozenset[str] = frozenset(
     "evet tamam devam uygula ठीक हाँ हां जारी ঠিক হ্যাঁ চালিয়ে".split()
 )
 
-#: Words that end a run on a control and mean nothing in a request.
+#: English words in a control's name that end a run on it too.
 _CONTROL_WORDS: frozenset[str] = frozenset(
     "archive bin block report call dial facetime join leave follow like record print eject "
     "merge approve deploy run execute import export upload disconnect disable enable".split()

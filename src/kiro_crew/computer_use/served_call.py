@@ -27,8 +27,14 @@ _ERR_TURN: Final = (
 
 @dataclass(frozen=True)
 class ServedCall:
-    #: Why the call may not act any more, or ``None``: the person pressed Stop, say.
+    #: Why the call may not act any more, or ``None``: the person pressed Stop, say. It can ask
+    #: the app something, which takes as long as the app needs.
     refusal: "Callable[[], str | None]" = lambda: None
+    #: The part of it that does not wait for the app: the request is over, or the person did
+    #: something since *refusal* was asked that makes a point worthless. ``None``: all of it.
+    over: "Callable[[], str | None] | None" = None
+    #: The call can have waited for the person, who can have flipped the switch it presses.
+    waits: bool = False
     #: Records that the target's window takes the keys while another app is in front.
     borrowed: "Callable[[], None]" = lambda: None
 
@@ -57,6 +63,29 @@ def check() -> None:
         raise ComputerUseError(refusal)
 
 
+def why_over() -> "str | None":
+    """The call's refusal without its slow part."""
+    call = current()
+    return (call.over or call.refusal)()
+
+
+def check_over() -> None:
+    """:func:`check` once more without its slow part, for a driver whose own last look at the
+    screen comes after that one."""
+    refusal = why_over()
+    if refusal:
+        raise ComputerUseError(refusal)
+
+
+def ends_after(made: int) -> bool:
+    """:func:`check` for a verb of several steps: once it *made* some it ends without an error,
+    so that its answer tells how many."""
+    if not made:
+        check()
+        return False
+    return bool(current().refusal())
+
+
 @contextmanager
 def turn(lock: threading.Lock) -> "Iterator[None]":
     """Hold *lock* for the block. A call that waits too long raises with nothing sent."""
@@ -68,4 +97,14 @@ def turn(lock: threading.Lock) -> "Iterator[None]":
         lock.release()
 
 
-__all__ = ["TURN_WAIT_SECS", "ServedCall", "check", "current", "serving", "turn"]
+__all__ = [
+    "TURN_WAIT_SECS",
+    "ServedCall",
+    "check",
+    "check_over",
+    "current",
+    "ends_after",
+    "serving",
+    "turn",
+    "why_over",
+]

@@ -52,6 +52,7 @@ from typing import Iterator, NamedTuple
 
 from kiro_crew import platform_compat
 from kiro_crew.computer_use import (
+    apps_macos,
     item_list_macos,
     macos_ffi,
     other_space_macos,
@@ -233,9 +234,6 @@ MAX_WALK_SECS = 10.0
 # that fits ``max_nodes`` reads exactly as it would with no hold.
 SIBLING_ROWS_HELD = 16
 
-# The attributes a node's value text comes from, first non-empty wins. ``AXTitle`` is
-# not one: the walk reads it once per node, into the record's title.
-_VALUE_ATTRIBUTES: tuple[str, ...] = (AX_VALUE, AX_DESCRIPTION)
 # The attribute naming a control's label element: the static text a form lays out
 # beside a field that has no title of its own (``Name:`` before a text field).
 AX_TITLE_UI_ELEMENT = "AXTitleUIElement"
@@ -342,10 +340,13 @@ def build_snapshot(app: AppRef, req: SnapshotRequest) -> Snapshot:
     # A fresh read decides anew which rows of a list it reads.
     req = replace(req, rows=None)
     shown = other_space_macos.is_shown(app.window_id, app.pid)
-    ends = None if req.max_secs is None else time.monotonic() + req.max_secs
+    # Monotonic, and before the first read: what the person does during the walk makes it old.
+    began = time.monotonic()
+    ends = None if req.max_secs is None else began + req.max_secs
     with macos_ffi.ax_read_scope(ends), macos_ffi.ax_application(app.pid) as app_elem:
         if not app_elem:
             raise _no_connection(app)
+        in_front = apps_macos.holds_the_front(app_elem, app.pid)
 
         window, err = _frontmost_window(
             app_elem, window_id=app.window_id, window_title=app.window_title, exact=bool(app.named)
@@ -424,9 +425,8 @@ def build_snapshot(app: AppRef, req: SnapshotRequest) -> Snapshot:
                     app=app,
                     elements=elements,
                     window_title=macos_ffi.ax_str(window, AX_TITLE),
-                    # monotonic, never wall clock: a clock adjustment must not be able
-                    # to make a stale snapshot look fresh (or a fresh one look expired).
-                    captured_at=time.monotonic(),
+                    captured_at=began,
+                    in_front=in_front,
                     truncated=stats.truncated,
                     depth_truncated=stats.depth_truncated,
                     walk_stop=stats.stop,
@@ -1494,7 +1494,7 @@ def _walk(
                 # read-then-redacted: the bytes never enter the process, so no
                 # later bug — a debug log, an exception message, a serialization —
                 # can leak what was never fetched.
-                value, described = ("", False) if secure else _first_text(element)
+                value, described, number = ("", False, None) if secure else _first_text(element)
                 actions = (
                     () if secure else macos_ffi.ax_actions(element, limit=MAX_ACTIONS_PER_NODE)
                 )
@@ -1522,6 +1522,7 @@ def _walk(
                         title=title,
                         value=value,
                         described=described,
+                        number=number,
                         actions=actions,
                         depth=depth,
                         secure=secure,
@@ -1886,7 +1887,7 @@ def read_again(element: object, rec: ElementRec) -> ElementRec:
     """*rec* with what names *element* read once more, as :func:`_walk` reads it."""
     role, subrole = macos_ffi.ax_str(element, AX_ROLE), macos_ffi.ax_str(element, AX_SUBROLE)
     secure = _is_secure(role, subrole)
-    value, described = ("", False) if secure else _first_text(element)
+    value, described, number = ("", False, None) if secure else _first_text(element)
     now = replace(
         rec,
         role=role,
@@ -1895,6 +1896,7 @@ def read_again(element: object, rec: ElementRec) -> ElementRec:
         title=_title(element, role, secure=secure),
         value=value,
         described=described,
+        number=number,
         on=None,
         mixed=False,
     )
@@ -1928,9 +1930,9 @@ def holds_focus(app: AppRef, element: object) -> bool:
                 macos_ffi.release_all([parent] if parent else [])
 
 
-def _first_text(element: object) -> tuple[str, bool]:
-    """First non-empty text attribute of *element* (value, then description), and whether it
-    is the description.
+def _first_text(element: object) -> "tuple[str, bool, float | None]":
+    """First non-empty text attribute of *element* (value, then description), whether it is
+    the description, and the number that the value is instead of a text.
 
     ``AXTitle`` is never read here: the walk already read it for the title, so a
     node neither reports the same string twice nor pays a second round trip for a
@@ -1938,11 +1940,11 @@ def _first_text(element: object) -> tuple[str, bool]:
     carry their meaning ONLY there, and without it the model sees an unlabelled
     button it cannot reason about.
     """
-    for name in _VALUE_ATTRIBUTES:
-        text = macos_ffi.ax_str(element, name)
-        if text:
-            return text, name == AX_DESCRIPTION
-    return "", False
+    text, number = macos_ffi.ax_text_or_number(element, AX_VALUE)
+    if text:
+        return text, False, None
+    text = macos_ffi.ax_str(element, AX_DESCRIPTION)
+    return text, bool(text), number
 
 
 def _is_elidable(

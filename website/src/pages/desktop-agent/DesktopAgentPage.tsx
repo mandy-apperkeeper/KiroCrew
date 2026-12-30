@@ -52,8 +52,7 @@ const UNAVAILABLE_KEYS = new Set(['desktopAgent.panel.computer_use_off', 'deskto
 const UNPLACED: CSSProperties = { opacity: 0, pointerEvents: 'none' }
 
 /** Marks every click and key down in this window as the panel's own, so the
- *  run's takeover check does not read it as the person taking the target app
- *  back. So is the press that activated the window, of which only the app has an
+ *  run does not wait for it as for the person's hands in its app. So is the press that activated the window, of which only the app has an
  *  event. A mark that fails is dropped: the next input sends another. */
 function usePanelInputMarks() {
   useEffect(() => {
@@ -203,7 +202,7 @@ export default function DesktopAgentPage({ onLive, shown: shownAtFirst = true }:
   const mood = markMood(ghostMood(statusKey, live), endedAs)
   const status = endedAs
     ? i18nT(endingWordKey(endedAs))
-    : statusKey ? i18nT(statusKey, { app: state?.run.target_app ?? '' }) : ''
+    : statusKey ? i18nT(statusKey, { app: state?.run.waiting ?? state?.run.target_app ?? '' }) : ''
   // The voice failed with nothing typed: the face says so in two words, and
   // the reason is the error line under them, as on every face. A summons
   // that asked for the field shows the field, with the reason under it.
@@ -314,6 +313,7 @@ export default function DesktopAgentPage({ onLive, shown: shownAtFirst = true }:
     live,
     sending: panel.sending,
     paused: panel.run === 'paused',
+    waiting: Boolean(state?.run.waiting),
     stopping,
     card: icon ? calls : cardUp,
     listening,
@@ -329,7 +329,7 @@ export default function DesktopAgentPage({ onLive, shown: shownAtFirst = true }:
   // written down go by themselves, so they are on their way.
   const ring = (icon || (waits && !cardUp)) && panel.sendsHeard && !live && !listening ? 'sending' : orbRing(icon && listening ? { ...orb, ending: null } : orb)
   const mark = icon ? iconMark(orb, { warning, draft: panel.text !== '' && !panel.wordsWait }) : 'none'
-  const life: GhostLife = !inView || stopping || orb.paused ? 'none' : ghost === 'working' ? 'work' : ghost === 'listening' || ghost === 'speaking' ? 'voice' : ghost === 'done' ? 'joy' : ghost === 'idle' && icon ? 'rest' : 'none'
+  const life: GhostLife = !inView || stopping || orb.paused || ring === 'waiting' ? 'none' : ghost === 'working' ? 'work' : ghost === 'listening' || ghost === 'speaking' ? 'voice' : ghost === 'done' ? 'joy' : ghost === 'idle' && icon ? 'rest' : 'none'
   // The menu bar item's face, taken in the render that rules it, so the
   // state report that carries it goes with the live state it belongs to. A
   // badge comes only once the surface shows the face it is of, so an ending

@@ -26,6 +26,7 @@ export type OrbRing =
   | 'sending'
   | 'working'
   | 'paused'
+  | 'waiting'
   | 'stopping'
   | 'stopped'
   | 'done'
@@ -48,7 +49,7 @@ export type OrbSlot =
 export type TrayFace = DesktopAgentTrayFace
 
 /** The small mark on the icon, or none: each a shape of its own. */
-export type IconMark = 'none' | 'needs' | 'paused' | 'done' | 'stopped' | 'notdone' | 'warning' | 'mic' | 'speaking' | 'draft'
+export type IconMark = 'none' | 'needs' | 'paused' | 'waiting' | 'done' | 'stopped' | 'notdone' | 'warning' | 'mic' | 'speaking' | 'draft'
 
 /** What the icon's mark needs besides the orb's state. */
 export interface IconNotes {
@@ -64,8 +65,10 @@ export interface OrbState {
   live: boolean
   /** The live span is a send still on its way. */
   sending: boolean
-  /** The live run is paused. */
+  /** The live run is paused: only Resume ends that. */
   paused: boolean
+  /** The live run waits while the person uses its app, and goes on by itself. */
+  waiting: boolean
   /** A Stop is on its way to the live run. */
   stopping: boolean
   /** An approval or question card waits on the person. */
@@ -101,6 +104,7 @@ export function orbRing(s: OrbState): OrbRing {
   if (s.live) {
     if (s.stopping) return 'stopping'
     if (s.paused) return 'paused'
+    if (s.waiting) return 'waiting'
     return s.sending ? 'sending' : 'working'
   }
   if (s.ending) return ENDING_RING[s.ending]
@@ -125,12 +129,12 @@ export function orbSlot(s: OrbState): OrbSlot {
 }
 
 /** The icon's mark for *s*, the first that applies: what waits on the person,
- *  a microphone that is on, a pause, how the run ended, what is wrong, and a
- *  draft kept. */
+ *  a microphone that is on, a pause, a run that waits by itself, how the run ended,
+ *  what is wrong, and a draft kept. */
 export function iconMark(s: OrbState, { warning, draft }: IconNotes): IconMark {
   if (s.card) return 'needs'
   if (s.listening) return s.speaking ? 'speaking' : 'mic'
-  if (s.live && s.paused && !s.stopping) return 'paused'
+  if (s.live && !s.stopping && (s.paused || s.waiting)) return s.paused ? 'paused' : 'waiting'
   if (s.ending) return ENDING_MARK[s.ending]
   if (warning) return 'warning'
   if (s.speaking) return 'speaking'

@@ -608,6 +608,11 @@ class _FakeCG:
         #: The same for the combined session state, where it differs from the HID one.
         self.session_idle_seconds: dict[int, float] = {}
         self.CGEventSourceSecondsSinceLastEventType = _FakeFn(self._seconds_since)
+        #: ``(CGEventSourceStateID, CGEventType)`` -> how many such events there were.
+        self.event_counts: dict[tuple[int, int], int] = {}
+        self.CGEventSourceCounterForEventType = _FakeFn(
+            lambda state, kind: self.event_counts.get((_num(state), _num(kind)), 0)
+        )
         self.CGEventSourceCreate = _FakeFn(self._source_create)
         self.CGEventCreateKeyboardEvent = _FakeFn(self._key_event)
         self.CGEventKeyboardSetUnicodeString = _FakeFn(self._set_unicode)

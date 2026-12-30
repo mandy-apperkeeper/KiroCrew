@@ -231,7 +231,7 @@ describe('DesktopAgentCard: each step', () => {
     expect(screen.queryByTestId('permissions-card')).toBeNull()
   })
 
-  it('Screenshots in Ask Kiro Crew is off by default and writes the keystone leaf, its own switch beside the Screen Recording row', async () => {
+  it('Screenshots in Ask Kiro Crew shows the gateway\'s answer and writes the keystone leaf, its own switch beside the Screen Recording row', async () => {
     installBridge()
     installGrantBridge()
     const { props } = renderCard()

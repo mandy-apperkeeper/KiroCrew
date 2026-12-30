@@ -49,6 +49,7 @@ const LIVE_REASON_KEY: Record<Exclude<NonNullable<ComputerUseLiveStatus['reason'
   blank: 'components.computerUseLive.reason_blank',
   denied_app: 'components.computerUseLive.reason_denied_app',
   observation_withheld: 'components.computerUseLive.reason_observation_withheld',
+  no_screen_recording: 'components.computerUseLive.reason_no_screen_recording',
   no_desktop_session: 'components.computerUseLive.reason_no_desktop_session',
   screen_locked: 'components.computerUseLive.reason_screen_locked',
   not_responding: 'components.computerUseLive.reason_not_responding',

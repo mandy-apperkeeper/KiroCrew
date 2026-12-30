@@ -873,10 +873,10 @@ def seconds_since_input(event_type: int) -> float:
     """Seconds since the last event of *event_type*, at this Mac or over Screen Sharing.
 
     ``CGEventSourceSecondsSinceLastEventType`` on both tables of
-    :data:`INPUT_SOURCE_STATES`, the newer of the two, for the desktop agent's takeover
-    poll and pointer rule and for a drawing's touch watch. Raises when the frameworks
-    cannot be bound or either answer is not a finite number of seconds, so a caller that
-    cannot read the clock treats the person as active.
+    :data:`INPUT_SOURCE_STATES`, the newer of the two, for the desktop agent's
+    wait for the person and its pointer rule. Raises when the frameworks cannot be bound or
+    either answer is not a finite number of seconds, so a caller that cannot read the clock
+    treats the person as active.
     """
     libs = _frameworks()
     ages = [
@@ -886,6 +886,18 @@ def seconds_since_input(event_type: int) -> float:
     if any(age != age or age == float("inf") or age < 0 for age in ages):
         raise ComputerUseError("the input idle time could not be read")
     return min(ages)
+
+
+def input_counts(event_types: "Sequence[int]") -> "tuple[int, ...]":
+    """How many events of each of *event_types* there have been, in each of
+    :data:`INPUT_SOURCE_STATES`: ``CGEventSourceCounterForEventType``. Two readings tell how
+    many came in between; an idle time names the newest alone."""
+    libs = _frameworks()
+    return tuple(
+        int(libs.cg.CGEventSourceCounterForEventType(state, int(event_type)))
+        for state in INPUT_SOURCE_STATES
+        for event_type in event_types
+    )
 
 
 def post_mouse_drag_global(
@@ -1091,6 +1103,7 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
         ax_str,
         ax_switch_opt,
         ax_system_wide,
+        ax_text_or_number,
         ax_timed_out,
         ax_url,
         ax_visible_run,

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import threading
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -68,7 +67,6 @@ def held(monkeypatch: pytest.MonkeyPatch) -> Iterator[hold_mod.Hold]:
     fresh = hold_mod.Hold(
         idle_reader=lambda _type: 3600.0, frontmost=lambda _pid: False, clock=lambda: 1000.0
     )
-    monkeypatch.setattr(fresh, "_start_poller_locked", lambda: None)
     monkeypatch.setattr(hold_mod, "_HOLD", fresh)
     identity.install_lookups(
         slot_origin=lambda key: "desktop_agent" if key == DESK else "", parent_of=lambda _key: ""
@@ -105,9 +103,6 @@ class Env:
     def turn_open(self) -> bool:
         return self.open
 
-    def settle(self) -> None:
-        hold_mod.get_hold().run_refusal(DESK)
-
     async def call(
         self, tool: str, args: Mapping[str, Any], only: Any, leave: Any
     ) -> structured.Result:
@@ -119,9 +114,6 @@ class Env:
 
     def held(self) -> hold_mod.RunState:
         return hold_mod.get_hold().snapshot()
-
-    def note_target(self, name: str, pid: int) -> None:
-        desktop_agent.note_target(name, pid, since_ask=True)
 
     def step_started(self, tool: str, args: Mapping[str, Any]) -> str:
         self.steps.append([tool, "open"])
@@ -518,9 +510,6 @@ async def test_an_app_is_not_started_before_the_text_is_sure(mac, held, judge) -
 @pytest.mark.parametrize(
     "request_text",
     [
-        "send hello in Notes",
-        "delete the note in Notes",
-        "在 Notes 删除第一条",
         "in Notes and Calculator write hi",
         "open System Settings",
         "press Return in Terminal",
@@ -537,17 +526,20 @@ async def test_code_leaves_these_to_the_agent_before_any_request(
     assert mac.acts() == []
 
 
-# ── what needs the person ──
+# ── what it does not press ──
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("value", [0.16, 0.5, 0.9])
-async def test_a_move_not_surely_undoable_is_left_to_the_person(
-    mac, held, judge, value: float
+@pytest.mark.parametrize("request_text", [IN_CALC, "in Calculator delete 12 and send 30"])
+async def test_a_move_not_surely_undoable_is_handed_to_the_agent(
+    mac, held, judge, value: float, request_text: str
 ) -> None:
+    """The control is what is judged: no word of the request keeps it from a run."""
     judge.say[("risk", "hard_to_undo")] = value
-    outcome = await _run(IN_CALC)
-    assert (outcome.kind, outcome.why) == (loop.NEEDS_YOU, "hard_to_undo")
+    outcome = await _run(request_text)
+    assert (outcome.kind, outcome.why) == (loop.HANDOVER, "hard_to_undo")
+    assert outcome.left.startswith("button ")
     assert mac.acts() == []
 
 
@@ -584,7 +576,11 @@ async def test_a_model_that_pauses_after_a_slow_answer_leaves_later_requests_to_
     [
         "Send",
         "Delete Note",
+        "Place Order",
+        "Allow",
+        "Reply",
         "购买",
+        "Senden",
         "Löschen",
         "Sign In",
         "送信する",
@@ -594,7 +590,7 @@ async def test_a_model_that_pauses_after_a_slow_answer_leaves_later_requests_to_
         "Print",
     ],
 )
-async def test_the_closed_list_stops_a_move_the_model_calls_harmless(
+async def test_a_control_on_the_closed_list_goes_to_the_agent_before_the_model_is_asked(
     mac, held, judge, label: str
 ) -> None:
     mac.trees[NOTES.key] = notes("x", (button(label),))
@@ -603,7 +599,8 @@ async def test_the_closed_list_stops_a_move_the_model_calls_harmless(
         key for key, words in state["screen"].items() if label in words
     )
     outcome = await _run(NOTE)
-    assert (outcome.kind, outcome.why) == (loop.NEEDS_YOU, "hard_to_undo")
+    assert (outcome.kind, outcome.why) == (loop.HANDOVER, "hard_to_undo")
+    assert label.rstrip("…") in outcome.left
     assert "risk" not in judge.kinds()
     assert mac.acts() == []
 
@@ -811,18 +808,9 @@ async def test_a_window_that_grew_past_the_last_look_is_not_touched(
 
 
 @pytest.mark.asyncio
-async def test_input_of_the_person_during_the_last_answer_takes_the_success_back(
-    mac, held, judge
-) -> None:
-    """It takes 300 ms to be decided, which is longer than the rest of the run."""
-    env = Env(OPEN)
-
-    def settle() -> None:
-        if env.sent[-1] == "computer_end_turn":
-            held.pause()
-
-    env.settle = settle  # type: ignore[method-assign]
-    outcome = await _run(IN_CALC, env=env)
+async def test_a_pause_during_the_last_answer_takes_the_success_back(mac, held, judge) -> None:
+    judge.during = lambda kind: held.pause() if kind == "result" else None
+    outcome = await _run(IN_CALC)
     assert (outcome.kind, outcome.why) == (loop.HANDOVER, "paused")
     assert mac.typed_keys == "12+30="
 
@@ -864,21 +852,6 @@ async def test_a_newer_ask_does_not_keep_a_stopped_run_going(mac, held, judge) -
     outcome = await _run(IN_CALC)
     assert outcome.kind == loop.STOPPED
     assert mac.typed_keys == "1"
-
-
-@pytest.mark.asyncio
-async def test_the_window_is_the_runs_target_before_the_first_question_about_it(
-    mac, held, judge
-) -> None:
-    named: "list[tuple[str, int]]" = []
-    judge.during = lambda kind: (
-        named.append((held.snapshot().target_app, held.snapshot().target_pid))
-        if kind == "step"
-        else None
-    )
-    await _run(IN_CALC)
-    assert named[0] == ("Calculator", CALC.pid)
-    assert mac.typed_keys == "12+30="
 
 
 @pytest.mark.asyncio
@@ -1057,7 +1030,7 @@ async def test_a_pause_during_any_question_ends_the_run_and_the_agent_goes_on(
 ) -> None:
     def take_back(asked: str) -> None:
         if asked == kind:
-            held.pause(hold_mod.REASON_TAKEOVER)
+            held.pause()
             if over:
                 held.resume()
 
@@ -1289,22 +1262,14 @@ async def test_a_press_the_app_did_not_answer_in_time_may_have_happened(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("behind", [True, False])
-async def test_only_an_app_that_came_to_the_front_ends_the_run(
-    mac, held, judge, monkeypatch, behind: bool
+async def test_a_run_goes_on_in_an_app_that_came_to_the_front(
+    mac, held, judge, monkeypatch
 ) -> None:
-    """Typing takes the keyboard focus inside the app, which in the app in front is no news."""
-    front = [not behind]
+    front = [False]
     monkeypatch.setattr(mac, "frontmost", lambda _app: front[0])
-    typed = mac.type_text
-    monkeypatch.setattr(
-        mac, "type_text", lambda *a, **kw: replace(typed(*a, **kw), took_focus=not behind)
-    )
     mac.before_act = lambda: front.__setitem__(0, True)
     outcome = await _run(NOTE)
-    assert (outcome.kind, outcome.why) == (
-        (loop.HANDOVER, "focus_taken") if behind else (loop.DONE, "")
-    )
+    assert front == [True] and outcome.kind == loop.DONE
 
 
 @pytest.mark.asyncio
@@ -1507,44 +1472,18 @@ async def test_an_app_that_only_starts_with_the_name_is_not_started(mac, held, j
     assert structured.launch_refusal("Helper Beta", "x.helper.beta", "Helper") is None
 
 
-def test_a_window_a_run_opened_counts_input_since_the_ask() -> None:
-    """The person clicked the new window before the launch call named it."""
-    now = [1000.0]
-    fresh = hold_mod.Hold(
-        idle_reader=lambda _type: 0.5, frontmost=lambda _pid: True, clock=lambda: now[0]
-    )
-    fresh._start_poller_locked = lambda: None  # type: ignore[method-assign]
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(hold_mod, "_HOLD", fresh)
-        for leave, state in (
-            (structured.Leave(lambda: True), hold_mod.RUN_PAUSED),
-            (None, hold_mod.RUN_RUNNING),
-        ):
-            fresh.start_run(DESK)
-            now[0] += 1.0
-            with structured._collecting(None, leave):
-                desktop_agent.note_target("Calculator", 501)
-            # The run's own first look at it changes nothing of that.
-            desktop_agent.note_target("Calculator", 501, since_ask=True)
-            fresh._takeover_check(force=True)
-            assert fresh.snapshot().state == state
-            fresh.reset()
-
-
 @pytest.mark.asyncio
-async def test_a_control_that_became_another_one_while_input_settled_is_left(
-    mac, held, judge
-) -> None:
+async def test_a_control_that_became_another_one_before_the_press_is_left(mac, held, judge) -> None:
     """The song ends as the run is about to press Pause: the same button says Play now."""
     says = ["Pause"]
     mac.show = lambda: mac.trees.update({NOTES.key: notes("x", (button(says[0]),))})  # type: ignore
     mac.show()
 
-    class Settles(Env):
-        def settle(self) -> None:
-            if self.steps[-1][0] == PRESS:
-                says[0] = "Play"
-                mac.show()
+    def ends() -> None:
+        says[0] = "Play"
+        mac.show()
+
+    mac.at_gate = ends
 
     def pause(state: Any) -> str:
         return next((key for key, words in state["screen"].items() if "Pause" in words), "")
@@ -1552,7 +1491,7 @@ async def test_a_control_that_became_another_one_while_input_settled_is_left(
     judge.say[("step", "op")] = lambda state: "press" if pause(state) else "none"
     judge.say[("step", "press_target")] = pause
     judge.say[("step", "done")] = 0.03
-    outcome = await _run("in Notes press pause", env=Settles(OPEN))
+    outcome = await _run("in Notes press pause")
     assert says == ["Play"]
     assert (mac.acts(), outcome.done, outcome.maybe) == ([], (), "")
 
@@ -1837,23 +1776,6 @@ async def test_a_switch_that_turned_back_during_the_question_about_the_result(
     assert (outcome.kind, outcome.why) == (loop.HANDOVER, "off_path")
 
 
-def test_input_since_the_ask_counts_for_the_first_window_of_a_run() -> None:
-    """The person went back to the app while its window was still being read."""
-    now, idle = [1000.0], [3600.0]
-    fresh = hold_mod.Hold(
-        idle_reader=lambda _type: idle[0], frontmost=lambda _pid: True, clock=lambda: now[0]
-    )
-    fresh._start_poller_locked = lambda: None  # type: ignore[method-assign]
-    for since_ask, state in ((True, hold_mod.RUN_PAUSED), (False, hold_mod.RUN_RUNNING)):
-        fresh.start_run(DESK)
-        now[0] += 1.0
-        idle[0] = 0.5
-        fresh.note_target("Calculator", 501, since_ask=since_ask)
-        fresh._takeover_check(force=True)
-        assert fresh.snapshot().state == state
-        fresh.reset()
-
-
 @pytest.mark.asyncio
 async def test_the_credential_check_reads_the_request_on_its_own(monkeypatch) -> None:
     """A password of a command shows only where the command starts the text."""
@@ -1869,45 +1791,36 @@ async def test_the_credential_check_reads_the_request_on_its_own(monkeypatch) ->
 
 
 @pytest.mark.asyncio
-async def test_the_last_look_at_the_hold_keeps_to_the_time_of_the_run(
+async def test_a_move_waits_for_the_person_and_the_run_goes_on(
     mac, held, judge, monkeypatch
 ) -> None:
-    """No worker is free for it, so nobody knows whether the person took the app back."""
-    limits: "list[asyncio.Timeout]" = []
-    timeout_at, let_go = asyncio.timeout_at, threading.Event()
+    """They typed in the app as the model answered: the press comes once they stop."""
+    idle = [3600.0]
+    monkeypatch.setattr(held, "_idle_reader", lambda _type: idle[0])
+    monkeypatch.setattr(held, "_frontmost", lambda _pid: True)
+    waited: "list[tuple[str, ...]]" = []
 
-    def kept(when: float) -> asyncio.Timeout:
-        limits.append(timeout_at(when))
-        return limits[-1]
+    def passes(_secs: float) -> None:
+        waited.append(tuple(app for _mark, app in held.snapshot().waiting))
+        idle[0] = 3600.0
 
-    monkeypatch.setattr(asyncio, "timeout_at", kept)
-    env, main = Env(OPEN), asyncio.get_running_loop()
-
-    def settle() -> None:
-        if env.sent[-1] == "computer_end_turn":
-            main.call_soon_threadsafe(lambda: limits[-1].reschedule(main.time()))
-            assert let_go.wait(30), "the run waited for the look at the hold"
-
-    env.settle = settle  # type: ignore[method-assign]
-    outcome = await _run("press 1 in Calculator", env=env)
-    let_go.set()
-    assert (outcome.kind, outcome.why) == (loop.HANDOVER, "budget")
-    assert len(outcome.done) == 6
+    monkeypatch.setattr(held, "_wait", passes)
+    judge.during = lambda kind: idle.__setitem__(0, 0.1) if kind == "risk" else None
+    outcome = await _run(IN_CALC)
+    assert (outcome.kind, outcome.result) == (loop.DONE, '"42"')
+    assert waited == [("Calculator",)] * 6
 
 
 @pytest.mark.asyncio
-async def test_input_that_is_still_being_decided_holds_the_driver(mac, held, judge) -> None:
-    """The person clicked during the last walk of the window: 300 ms decide what it was."""
-    env, clicked = Env(OPEN), [False]
-    mac.at_gate = lambda: clicked.__setitem__(0, True)
-
-    def settle() -> None:
-        if clicked[0]:
-            held.pause()
-
-    env.settle = settle  # type: ignore[method-assign]
+async def test_a_run_whose_time_is_over_does_not_act_after_its_wait(
+    mac, held, judge, monkeypatch
+) -> None:
+    env = Env(OPEN)
+    monkeypatch.setattr(held, "_idle_reader", lambda _type: 0.1)
+    monkeypatch.setattr(held, "_frontmost", lambda _pid: True)
+    monkeypatch.setattr(held, "_wait", lambda _secs: setattr(env, "open", False))
     outcome = await _run(IN_CALC, env=env)
-    assert (outcome.kind, outcome.why, outcome.maybe) == (loop.HANDOVER, "paused", "")
+    assert (outcome.kind, outcome.done, outcome.maybe) == (loop.HANDOVER, (), "")
     assert mac.acts() == []
 
 

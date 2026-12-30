@@ -10,15 +10,17 @@ It ends one of these ways (:class:`Outcome`):
 * ``unfit``: not a task for it, or no answer in time. Nothing was changed, and the ordinary
   turn goes on with the person's words;
 * ``done``;
-* ``needs_you``: the next move is one the person has to make: it may be hard to take back,
-  it is on the closed list, or the window has a password field. Never handed to the agent;
+* ``needs_you``: the window has a password field, which no agent types into either;
 * ``stopped``: the person's Stop, or Computer Use turned off;
-* ``handover``: it could not finish. The ordinary turn goes on, and is told what was done.
+* ``handover``: it could not finish, or the next move is on the closed list or may be hard to
+  take back. The ordinary turn goes on from there under the chat's own mode, and is told what
+  was done and what was left.
 
-A run never waits for the person and never starts again. It belongs to the hold as it was
+A run asks the person nothing and never starts again. It belongs to the hold as it was
 when the ask was accepted, and reads it before each question, around each call and at the end
-(:meth:`_Run.check`): a stop ends the run as stopped, and a pause, the person taking the app
-back or a Resume meanwhile hands it over, with the agent held by the same pause. Its time
+(:meth:`_Run.check`): a stop ends the run as stopped, and a pause or a Resume meanwhile hands it
+over, with the agent held by the same pause. While the person works in the same app its next call
+waits as any call does (``hold.wait_for_person``), inside its time. Its time
 counts from the ask: a short limit up to the first look at the window, and one for all of it,
 the last clean-up included.
 """
@@ -31,7 +33,7 @@ import time
 from dataclasses import dataclass, field, replace
 from typing import Any, Awaitable, Callable, Mapping, Protocol
 
-from kiro_crew.computer_use import focus_guard, structured
+from kiro_crew.computer_use import structured
 from kiro_crew.computer_use.desktop_agent import decide, hold, moves, never
 from kiro_crew.computer_use.desktop_agent.moves import AppName, Move
 from kiro_crew.computer_use.structured import (
@@ -87,7 +89,6 @@ WHY_OFF_PATH = "off_path"
 WHY_BUDGET = "budget"
 WHY_REFUSED = "refused"
 WHY_TOO_BIG = "window_too_big"
-WHY_FOCUS = "focus_taken"
 
 #: What the row of a step that was not finished says. One of these or the hold's own refusal,
 #: never a word of the call's answer, which can hold the window.
@@ -98,6 +99,7 @@ ROW_MAYBE = f"{ERROR_PREFIX}This step was not seen to finish, so it may have hap
 _HELD: frozenset[str] = frozenset(
     ERROR_PREFIX + text
     for text in (hold.REFUSAL_PAUSED, hold.REFUSAL_STOPPED, hold.REFUSAL_NOT_RUNNING)
+    + (hold.REFUSAL_PERSON_THERE,)
 )
 
 #: One move's wait, and how many looks in a row may bring no move before the run is stuck.
@@ -105,10 +107,8 @@ WAIT_S = 0.3
 MAX_IDLE = 3
 #: How much sooner than the start's limit an answer of the start is given up.
 GATE_LEAD_S = 0.05
-#: Kept of the run's time for letting its windows go, and then for the person's last input to
-#: be decided.
+#: Kept of the run's time for letting its windows go.
 RELEASE_S = 1.0
-SETTLE_S = hold.PANEL_INPUT_SETTLE_SECS
 
 
 @dataclass(frozen=True)
@@ -120,11 +120,8 @@ class Outcome:
     done: tuple[str, ...] = ()
     #: A move that was sent and whose end nobody saw: it may have happened.
     maybe: str = ""
-    #: The move that was left for the person.
+    #: The move that was not made: the agent's to go on with.
     left: str = ""
-    #: What its control is called and what it holds, where it has them.
-    left_label: str = ""
-    left_held: str = ""
     #: The line of the window that answers the request.
     result: str = ""
     decisions: int = 0
@@ -151,11 +148,6 @@ class Env(Protocol):
     def held(self) -> hold.RunState: ...
 
     def turn_open(self) -> bool: ...
-
-    def settle(self) -> None:
-        """BLOCKING, 300 ms at most: input of the person that just came is decided."""
-
-    def note_target(self, name: str, pid: int) -> None: ...
 
     def step_started(self, tool: str, args: Mapping[str, Any]) -> str: ...
 
@@ -253,8 +245,8 @@ class _Run:
             # The decision gate counts a late answer, so its own wait ends a little before.
             return max(0.01, until - clock() - GATE_LEAD_S)
 
-        if never.names_hard_act(request) or not request.strip():
-            raise _End(UNFIT, WHY_HARD_TO_UNDO)
+        if not request.strip():
+            raise _End(UNFIT, WHY_UNCLEAR)
         if clock() >= until:
             raise _End(UNFIT, WHY_NO_ANSWER)
         try:
@@ -301,7 +293,7 @@ class _Run:
         self.check()
         step = self.env.step_started(tool, {**args, ARG_APP: self.app.name})
         self.dispatched, error = True, ROW_REFUSED
-        leave = Leave(self.may_act, self.env.settle)
+        leave = Leave(self.may_act)
         try:
             only = (
                 replace(
@@ -340,9 +332,6 @@ class _Run:
             self.look(result.window)
         elif result.refusal != OTHER_CONTROL:
             raise _End(HANDOVER, WHY_REFUSED)
-        if focus_guard.NOTE_CAME_TO_FRONT in result.said:
-            # The person's own app lost the front to it.
-            raise _End(HANDOVER, WHY_FOCUS)
         return result
 
     def look(self, window: Window) -> None:
@@ -356,8 +345,6 @@ class _Run:
         if not self.looked:
             self.looked = True
             self.only = Only(window.bundle_id, window.pid, window.window_id)
-            # From here on the person's own input in this app pauses the run.
-            self.env.note_target(window.app, window.pid)
 
     async def read(self) -> Window:
         """The window as it is now."""
@@ -529,14 +516,14 @@ class _Run:
                     continue
                 raise _End(HANDOVER, WHY_STUCK)
             if moves.never_moves(move):
-                raise _End(NEEDS_YOU, WHY_HARD_TO_UNDO, move)
+                raise _End(HANDOVER, WHY_HARD_TO_UNDO, move)
             judged = await self.answer(decide.judge, self.request, window, space, move)
             if judged is None:
-                # Nobody judged the move, so it is not made here. The agent goes on, with
-                # its own permission cards.
-                raise _End(HANDOVER, WHY_NO_ANSWER)
+                # Nobody judged the move, so it is not made here. The agent goes on, under the
+                # chat's own mode.
+                raise _End(HANDOVER, WHY_NO_ANSWER, move)
             if judged.undoable is not True:
-                raise _End(NEEDS_YOU, WHY_HARD_TO_UNDO, move)
+                raise _End(HANDOVER, WHY_HARD_TO_UNDO, move)
             if move.on is None:
                 window = await self.act(move, window)
             elif judged.wanted is None:
@@ -560,7 +547,7 @@ async def run(
     *began*: the hold as it was when the ask was accepted, *at* on the loop's clock.
     """
     started = time.monotonic()
-    until = at + DEFAULT_SECONDS - RELEASE_S - SETTLE_S
+    until = at + DEFAULT_SECONDS - RELEASE_S
     current = _Run(env, request, began, until)
 
     def outcome(end: _End, result: str = "") -> Outcome:
@@ -571,8 +558,6 @@ async def run(
             done=tuple(current.done),
             maybe=current.flying,
             left=end.left.words if end.left else "",
-            left_label=end.left.label if end.left else "",
-            left_held=end.left.held if end.left else "",
             result=result,
             decisions=current.decisions,
             seconds=round(time.monotonic() - started, 2),
@@ -596,12 +581,6 @@ async def run(
         finally:
             if current.dispatched:
                 await _release(env)
-        if end.kind == DONE:
-            try:
-                async with asyncio.timeout_at(at + DEFAULT_SECONDS):
-                    await asyncio.to_thread(env.settle)
-            except asyncio.TimeoutError:
-                end = _End(HANDOVER, WHY_BUDGET)
         try:
             current.check()
         except _End as why:

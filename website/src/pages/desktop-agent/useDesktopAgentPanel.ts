@@ -224,10 +224,9 @@ export function panelStatusKey(state: DesktopAgentState | null, live: boolean, l
   }
   if (live && stopping) return 'desktopAgent.panel.status_stopping'
   const { state: runState, reason, target_app: app } = state.run
-  // A pause reads Paused whoever made it: the person's own input to the app
-  // (a takeover) or their Pause. Resume and Stop show beside it.
   if (runState === 'paused') return 'desktopAgent.panel.status_paused'
   if (live && runState === 'stopped' && reason !== 'computer_use_off') return 'desktopAgent.panel.status_stopping'
+  if (live && state.run.waiting) return 'desktopAgent.panel.status_waiting_in'
   if (live || runState === 'running') return app ? 'desktopAgent.panel.status_working_in' : 'desktopAgent.panel.status_working'
   if (runState === 'stopped') {
     if (reason === 'computer_use_off') return 'desktopAgent.panel.computer_use_off'
@@ -1397,7 +1396,7 @@ export function useDesktopAgentPanel() {
   // The shortcut's first press while only sub-agents of the run work
   // (`askFirst`): it opens the run with its field, and the shell takes the next
   // one as its stop. The press is input on the panel, as the click that activates
-  // it is, or the takeover check would pause the run for it.
+  // it is, or the run would wait for it as for input to its app.
   const onOpenField = useCallback(() => {
     api.noteDesktopAgentPanelInput().catch(() => {})
     if (!asksRef.current || listeningRef.current) return

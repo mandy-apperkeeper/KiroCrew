@@ -919,6 +919,7 @@ describe('cardCaption', () => {
     blank: 'Live view paused: window looks blank',
     denied_app: 'Live view paused: app not allowed',
     observation_withheld: 'Live view stopped: screenshots denied',
+    no_screen_recording: 'Live view stopped: Screen Recording off',
     no_desktop_session: "Live view stopped: can't reach a desktop",
     screen_locked: 'Live view paused: screen locked',
     not_responding: 'Live view paused: window not responding',

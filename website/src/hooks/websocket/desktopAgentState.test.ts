@@ -30,6 +30,13 @@ describe('readDesktopAgentState', () => {
     expect(readDesktopAgentState({ ...STATE, run: { state: 'idle', reason: 'activity_unreadable' } })?.run.reason).toBe('activity_unreadable')
   })
 
+  it('keeps the app a step waits in, and drops a pause reason of an older gateway', () => {
+    const waits = { ...STATE, run: { ...STATE.run, waiting: 'Notes' } }
+    expect(readDesktopAgentState(waits)).toEqual(waits)
+    expect(readDesktopAgentState({ ...STATE, run: { ...STATE.run, waiting: 1 } })).toEqual(STATE)
+    expect(readDesktopAgentState({ ...STATE, run: { state: 'paused', reason: 'takeover' } })?.run.reason).toBe('')
+  })
+
   it('drops a value without a boolean available or a known run state', () => {
     expect(readDesktopAgentState(null)).toBeNull()
     expect(readDesktopAgentState([])).toBeNull()

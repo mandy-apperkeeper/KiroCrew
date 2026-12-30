@@ -627,6 +627,15 @@ class ComputerUseService:
         if after != before:
             raise self._drifted(app, rec, render.describe_record(now_rec), session_key=session_key)
 
+    def look_again(self, app: AppRef, read: Snapshot) -> "Snapshot | None":
+        """*app*'s window now, walked as *read* was, to compare the two; ``None`` when it cannot
+        be read. Nobody is shown it, so it is not kept: no index may name a row of it."""
+        req = replace(read.walk_budget or snapshot_request(), want_image=False)
+        result = self.backend.snapshot(app, req)
+        if not result.ok or result.snapshot is None:
+            return None
+        return render.cleaned(floors.harden_snapshot(result.snapshot))
+
     @contextmanager
     def drift_refusal(
         self, app: AppRef, rec: "ElementRec | None", *, session_key: str
@@ -681,6 +690,14 @@ class ComputerUseService:
         except Exception:
             logger.debug("frontmost probe failed", exc_info=True)
             return None
+
+    def keys_elsewhere(self, app: AppRef) -> bool:
+        """The backend's :meth:`~.backend.ComputerUseBackend.keys_elsewhere`; no when it fails."""
+        try:
+            return self.backend.keys_elsewhere(app)
+        except Exception:
+            logger.debug("key window probe failed", exc_info=True)
+            return False
 
     def front_take(self, app: AppRef, before: "bool | None", detail: str) -> str:
         """*detail*, with the take said and carried when *app* came to the front.
@@ -837,9 +854,11 @@ class ComputerUseService:
     def live_block(self, *, session_key: str, agent: str = "", scope_app: str = "") -> str:
         """What keeps every frame of this session back, whatever window it drives, or ``""``.
 
-        One of ``live_source.BLOCK_REASONS``: no desktop session here until the person
-        acts, or a caller whose screenshots are withheld. Two reads that start and capture
-        nothing, which the live source also asks with no stream.
+        No desktop session here until the person acts, no leave to record the screen, or a
+        caller whose screenshots are withheld (``live_source.BLOCK_REASONS``) or wait for the
+        owner's Run check
+        (``consent_pending``). Reads that start and capture nothing, which the live source
+        also asks with no stream.
         """
         from kiro_crew.computer_use import gate, private_desktop
 
@@ -851,7 +870,12 @@ class ComputerUseService:
         channels = gate.permitted_observation_channels(
             session_key=session_key, agent=agent, app=scope_app
         )
-        return "" if OBS_SCREENSHOT in channels else live_source.REASON_OBSERVATION_WITHHELD
+        if OBS_SCREENSHOT in channels:
+            return "" if self.backend.may_capture() else live_source.REASON_NO_SCREEN_RECORDING
+        waits = gate.screenshots_wait_for_check()
+        return (
+            live_source.REASON_CONSENT_PENDING if waits else live_source.REASON_OBSERVATION_WITHHELD
+        )
 
     def live_frame(
         self,
@@ -941,7 +965,7 @@ class ComputerUseService:
         with self._pointer_lane(req, verb):
             if session_key is not None:
                 self.check_point_frame(app, req, session_key=session_key)
-            self._confine(app, _posted_points(req))
+            self._confine(app, posted_points(req))
             yield
 
     @contextmanager
@@ -1120,7 +1144,7 @@ def _aim_point(req: "ClickRequest | DragRequest") -> "tuple[float, float] | None
     return req.point if req.point is not None else req.resolved_from
 
 
-def _posted_points(req: "ClickRequest | DragRequest") -> "tuple[tuple[float, float], ...]":
+def posted_points(req: "ClickRequest | DragRequest") -> "tuple[tuple[float, float], ...]":
     """The screen points *req* posts input at: a drag's two ends, a click's x/y, or none."""
     if isinstance(req, DragRequest):
         return (req.start, req.end)
