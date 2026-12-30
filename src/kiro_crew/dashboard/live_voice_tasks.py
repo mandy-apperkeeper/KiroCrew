@@ -71,6 +71,8 @@ JOB: Final = "replied, and a job it started still runs"
 PERMISSION: Final = "waits for a permission that the person has to click in the app"
 QUESTION: Final = "asks the person something"
 
+#: The states as the page names them. The ones above are words for the model.
+_SHOWN: Final = {OVER: "stopped", JOB: "job", PERMISSION: "permission", QUESTION: "question"}
 _AT_WORK: Final = (RUNNING, PERMISSION, JOB)
 _WAITS: Final = (PERMISSION, QUESTION)
 _ENDED: Final = (FINISHED, FAILED, STOPPED, CLOSED, OVER)
@@ -461,6 +463,16 @@ class Desk:
             {"id": task.id, _name_key(task): task.name, "state": self._state_of(task)[0]}
             for task in self._book.tasks.values()
         ]
+
+    def shown(self) -> "list[dict[str, str]]":
+        """Each task for the page, with the chat it is in and which conversation that shows."""
+        rows = []
+        for task in self._book.tasks.values():
+            state = self._state_of(task)[0]
+            word = _SHOWN.get(state, state)
+            row = {"id": task.id, "slot": task.slot, "identity": task.identity}
+            rows.append({**row, "name": task.name, "state": word})
+        return rows
 
     async def _named(self, task_id: str, *, adopt: bool = True) -> Task:
         """The task *task_id* means. A listed session becomes one when it is acted on."""
