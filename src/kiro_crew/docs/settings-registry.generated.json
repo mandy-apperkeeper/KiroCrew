@@ -2554,6 +2554,16 @@
       "guidable": true
     },
     {
+      "id": "developer.test-a-new-way-to-keep-messages-from-other-programs",
+      "label": "Test a new way to keep messages from other programs",
+      "tab": "developer",
+      "route": "/settings/developer/feature-previews?highlight=key%3Achannel_servers.webhook_wake_inbox",
+      "hint": "Nothing more survives than with the switch above; only how they are kept changes. Takes effect after a restart.",
+      "configKey": "channel_servers.webhook_wake_inbox",
+      "searchWords": "webhook wake inbox, webhook messages through the chat inbox, webhook messages with schedules",
+      "guidable": true
+    },
+    {
       "id": "developer.three-starter-cards-on-a-new-chat",
       "label": "Three starter cards on a new chat",
       "tab": "developer",

@@ -3406,6 +3406,19 @@ export const SETTINGS_REGISTRY: SettingEntry[] =
     "configKey": "mcp_gateway.resource_subscriptions.enabled"
   },
   {
+    "id": "developer.test-a-new-way-to-keep-messages-from-other-programs",
+    "label": "Test a new way to keep messages from other programs",
+    "labelKey": "pages.settings.devSwitchesSection.webhook_wake_inbox",
+    "hint": "Nothing more survives than with the switch above; only how they are kept changes. Takes effect after a restart.",
+    "tab": "developer",
+    "type": "toggle",
+    "occurrence": 1,
+    "params": {
+      "sub": "feature-previews"
+    },
+    "configKey": "channel_servers.webhook_wake_inbox"
+  },
+  {
     "id": "developer.three-starter-cards-on-a-new-chat",
     "label": "Three starter cards on a new chat",
     "labelKey": "pages.developer.featurePreviewsTab.first_run_cards",

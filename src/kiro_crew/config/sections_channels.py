@@ -1070,8 +1070,8 @@ class ChannelServersConfig:
     preview's rename and live configs already carry it.
 
     A saved change to ``servers``, the two auto event lists or ``inboxes`` reaches
-    what runs (:mod:`kiro_crew.channel_host.live_apply`); ``wakes`` and
-    ``webhook_inbox`` are read at start.
+    what runs (:mod:`kiro_crew.channel_host.live_apply`); ``wakes``, ``webhook_inbox``
+    and ``webhook_wake_inbox`` are read at start.
     """
 
     servers: dict[str, dict[str, Any]] = field(
@@ -1180,6 +1180,21 @@ class ChannelServersConfig:
             restart=True,
         ),
     )
+    webhook_wake_inbox: bool = field(
+        default=False,
+        metadata=_meta(
+            "Messages from other programs go through the chat's own inbox",
+            "On: every webhook message for a chat or Bot is kept on disk before it is "
+            "answered, in the same inbox the chat's schedules wake it through, so a restart "
+            "does not lose it, and the chat acts on it with no one watching; a Bot's goes "
+            "through the Bot handler. Its text stays in the hidden webhooks folder. Off (the "
+            "default): a message waits as channel_servers.webhook_inbox decides; one kept "
+            "while this was on still runs. Only the owner can change it. Not in an LTS "
+            "build, and only with schedules on and a chat inbox on this computer. Takes "
+            "effect after a restart.",
+            restart=True,
+        ),
+    )
     join_waiting_messages: bool = field(
         default=False,
         metadata=_meta(
@@ -1235,6 +1250,7 @@ def build_channel_servers_config(data: dict[str, Any]) -> ChannelServersConfig:
         wakes=dict(wakes) if isinstance(wakes, dict) else wakes,
         webhook_inbox=data.get("webhook_inbox") is True,
         loops_on_schedule=data.get("loops_on_schedule") is True,
+        webhook_wake_inbox=data.get("webhook_wake_inbox") is True,
         join_waiting_messages=data.get("join_waiting_messages") is True,
         join_waiting_max_messages=SectionReader(ChannelServersConfig, data).read(
             "join_waiting_max_messages",

@@ -360,6 +360,28 @@ removed, paused or expired before its turn, or when you turn webhooks off. If th
 webhook settings cannot be read at that moment, it waits, the chat says so, and it runs
 once they can be read.
 
+A second switch, `channel_servers.webhook_wake_inbox` (off by default, read at start),
+sends a message to a chat or a Bot through the chat's own inbox, the one its
+schedules wake it through. Only the owner can turn it on, and an LTS build cannot. On,
+every message to a chat or Bot is written to disk before the answer, whether the chat
+is idle or busy, with the same cancel, Stop, closed-chat and connection rules as above.
+Its text is kept in the hidden webhooks folder; the inbox itself holds only the
+message's id. A message to a Bot is answered `queued`, and the Bot's own thread takes
+it when it can; a deleted or unknown Bot is still refused at once (`410`). While the inbox starts, or when it could not open,
+a message to a chat or Bot is answered `503` `try_again`, never held in memory. An idle
+chat with nothing saved in it yet, and an idle chat's message too large to keep, take the
+old way: with `channel_servers.webhook_inbox` on it keeps one that has to wait; with it
+off the message is answered only once its turn started, else it is taken back and
+answered `503` `try_again` (`413` for the long one). One whose first turn still runs
+answers `503` `try_again`. A message to a new chat, and every message when schedules are
+off or `channel_servers.wakes` names an inbox on another computer, go the old way: there
+this switch keeps nothing, and the Developer row says the setup is needed. A message that
+waits and cannot be handed over now holds only the webhook messages behind it, never the
+chat's schedules or nudge loops. With the switch turned off again, a
+message already waiting still runs. Going back to an older Kiro Crew loses a waiting
+message: the chat shows a line that the message text cannot be shown and should be
+sent again.
+
 ### Errors and what to do
 
 An error answer is JSON, `{"error": "<text>", "code": "<code>"}`, except the two
@@ -380,7 +402,7 @@ plain-text `403`s.
 | `403` | none: `Host header not allowed.` | Call `127.0.0.1` or `localhost`, not another name. |
 | `410` | `target_unavailable` | The chat is closed, read-only or deleted, the Bot or agent is gone, or an app made the connection and the chat or Bot is no longer that app's. Open the chat again, or make a new connection. |
 | `413` | `body_too_large` | The body is over 256 KiB. |
-| `413` | `too_large_to_keep` | Only with `channel_servers.webhook_inbox` on: the chat is busy and the message is too large to keep on disk until it is free. Send a shorter one. |
+| `413` | `too_large_to_keep` | Only with `channel_servers.webhook_inbox` or `channel_servers.webhook_wake_inbox` on: the chat is busy (or it is a Bot) and the message is too large to keep on disk until it is free. Send a shorter one. |
 | `429` | `queue_full` | 50 messages already wait in that chat. Try again later. |
 | `429` | `rate_limited` | Over the connection's limit below. Wait, and join small messages into one. |
 | `429` | `chat_limit_reached` | The connection starts a new chat for each message, and Kiro Crew has 500 chats open. Close some. |

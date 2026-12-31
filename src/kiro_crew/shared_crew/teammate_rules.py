@@ -243,6 +243,8 @@ OWNER_RULES: Final[tuple[OwnerRule, ...]] = (
             "skills.approval_required",
             # Which engine new loops arm on, and so which rights their wakes run with.
             "channel_servers.loops_on_schedule",
+            # Whether other programs' messages wait on disk and run unattended later.
+            "channel_servers.webhook_wake_inbox",
         ),
     ),
     OwnerRule(

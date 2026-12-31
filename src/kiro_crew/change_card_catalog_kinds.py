@@ -289,6 +289,9 @@ _SETTING_ORDER: dict[str, tuple[Any, ...]] = {
     "mcp_gateway.resource_subscriptions.enabled": (False, True),
     "mcp_gateway.resource_subscriptions.event_service": (False, True),
     "channel_servers.webhook_inbox": (False, True),
+    # On, every webhook message for a chat or Bot waits on disk in the chat's inbox and
+    # runs after a restart, with no one watching.
+    "channel_servers.webhook_wake_inbox": (False, True),
     # How many live sessions one creator may hold: a higher number lets an agent
     # that opens sessions hold more of them without asking.
     "session.max_per_creator": tuple(range(MAX_PER_CREATOR_MIN, MAX_PER_CREATOR_MAX + 1)),

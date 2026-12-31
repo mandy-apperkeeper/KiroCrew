@@ -5968,6 +5968,7 @@
         "wakes": {},
         "webhook_inbox": false,
         "loops_on_schedule": false,
+        "webhook_wake_inbox": false,
         "join_waiting_messages": false,
         "join_waiting_max_messages": 5
       }
@@ -6138,6 +6139,21 @@
       "tags": [],
       "label": "Loop check-ins on the quiet-time schedule",
       "help": "When on, a chat's plain Loop check-ins (the Loop button, monitor_start, a workflow's ctx.nudge; not PR, gated, judged, work-ledger, patrol or channel loops) run on the chat's quiet-time schedule, so a restart or an older build no longer stops them; running ones move there at the next restart. Each wake runs with the rights of the turn that set it, so one set by a card or an app asks before its tools run. Off (the default), new check-ins run as before; ones that already moved keep running there until they end or are cleared. Not in an LTS build. Takes effect after a restart.",
+      "hasChildren": false,
+      "enumValues": null,
+      "defaultValue": false,
+      "requiresRestart": true
+    },
+    {
+      "path": "channel_servers.webhook_wake_inbox",
+      "kind": "core",
+      "type": "boolean",
+      "required": false,
+      "deprecated": false,
+      "sensitive": false,
+      "tags": [],
+      "label": "Messages from other programs go through the chat's own inbox",
+      "help": "On: every webhook message for a chat or Bot is kept on disk before it is answered, in the same inbox the chat's schedules wake it through, so a restart does not lose it, and the chat acts on it with no one watching; a Bot's goes through the Bot handler. Its text stays in the hidden webhooks folder. Off (the default): a message waits as channel_servers.webhook_inbox decides; one kept while this was on still runs. Only the owner can change it. Not in an LTS build, and only with schedules on and a chat inbox on this computer. Takes effect after a restart.",
       "hasChildren": false,
       "enumValues": null,
       "defaultValue": false,
