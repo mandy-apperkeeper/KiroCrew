@@ -129,7 +129,20 @@ async def index(request: web.Request) -> web.Response:
     # without a read.
     loop = asyncio.get_running_loop()
     html = await loop.run_in_executor(discovery_executor(), _resolve_index_html)
-    return web.Response(text=html, content_type="text/html")
+    response = web.Response(text=html, content_type="text/html")
+    if request.query.get("token"):
+        response["page_link_exchange"] = 'name="kirocrew-page-link-exchange"' in html
+    return response
+
+
+def page_link_result(request: web.Request) -> web.Response:
+    """Cookie installation and the choice of credential both belong to the auth middleware."""
+    if not request.get("user"):
+        return web.json_response({"error": "unauthenticated"}, status=401)
+    return web.json_response(
+        {"token_accepted": request.get("auth_from_query_token") is True},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 async def logo(request: web.Request) -> web.StreamResponse:

@@ -9743,8 +9743,11 @@ ran, because React runs a component's effects in declaration order and several
 are ordered against each other. The signed-token flow reads the `?token=` that
 boot already took off the address bar before the first render
 (`lib/urlToken.ts`), and only once the gateway has answered that it accepted
-that exact token (`GET /api/auth/me?token=`, `token_accepted`), asked at boot
-for a token that carries a prompt, a Slack thread or a session. A page load
+that exact token (`GET /api/auth/me?token=`, `token_accepted`). A renewable
+link uses the verdict from its cookie exchange, which the local first stage can
+serve for the owner before takeover. Following a direct-page fallback, a link
+carrying a chat action requires the same exact-token confirmation. Boot keeps an accepted chat action in memory and defers
+a preferences reload until the next ordinary visit. A page load
 alone does not prove it: the gateway also serves the page on the session
 cookie, or the signed-out shell, when the token fails.
 `website/src/test/ChatPage.pageOwners.test.ts` pins the owners' call sequence

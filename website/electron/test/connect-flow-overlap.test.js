@@ -39,8 +39,11 @@ function connect({ options = {}, deps = {}, closeConnections, isDestroyed = () =
       session: {
         closeAllConnections: closeConnections || (async () => { events.push("close connections"); }),
         fetch: (url) => {
-          events.push(`exchange ${url}`);
-          return exchange.promise.then(() => ({ ok: exchangeOk, headers: new Headers(), text: async () => "the page" }));
+          const scoped = new URL(url).pathname === "/api/auth/me";
+          events.push(`${scoped ? "exchange" : "document"} ${url}`);
+          return exchange.promise.then(() => scoped
+            ? Response.json({ token_accepted: exchangeOk }, { status: exchangeOk ? 200 : 403 })
+            : new Response("the page"));
         },
       },
     }),
@@ -73,7 +76,7 @@ test("the page waits for the sign-in and not for the fade", { timeout: 10_000 },
   await settle();
   assert.deepEqual(
     run.events,
-    ["paint", "gateway answers", "mint", "fade", `exchange ${BACKEND}/?token=token`],
+    ["paint", "gateway answers", "mint", "fade", `exchange ${BACKEND}/api/auth/me?token=token&exchange=1`],
     "still signing in",
   );
   run.exchange.resolve();
@@ -89,7 +92,7 @@ test("a window closed during the sign-in loads nothing", { timeout: 10_000 }, as
   closed = true;
   run.exchange.resolve();
   await run.done;
-  assert.equal(run.events.at(-1), `exchange ${BACKEND}/?token=token`);
+  assert.equal(run.events.at(-1), `exchange ${BACKEND}/api/auth/me?token=token&exchange=1`);
 });
 
 test("the splash stays until there is a token, minted here or fetched over SSH", { timeout: 10_000 }, async () => {
@@ -101,7 +104,7 @@ test("the splash stays until there is a token, minted here or fetched over SSH",
   assert.deepEqual(run.events.slice(3), ["ssh"], "no fade while the SSH fetch runs");
   run.remote.resolve("remote");
   await settle();
-  assert.deepEqual(run.events.slice(4), ["fade", `exchange ${BACKEND}/?token=remote`]);
+  assert.deepEqual(run.events.slice(4), ["fade", `exchange ${BACKEND}/api/auth/me?token=remote&exchange=1`]);
   run.exchange.resolve();
   await run.done;
 });
@@ -115,7 +118,7 @@ test("the sign-in and the fade follow the launch hook", { timeout: 10_000 }, asy
   assert.deepEqual(run.events, ["paint", "gateway answers", "hook"]);
   hook.resolve();
   await run.done;
-  assert.deepEqual(run.events.slice(3), ["mint", "fade", `exchange ${BACKEND}/?token=token`, `load ${BACKEND}/`]);
+  assert.deepEqual(run.events.slice(3), ["mint", "fade", `exchange ${BACKEND}/api/auth/me?token=token&exchange=1`, `load ${BACKEND}/`]);
 });
 
 test("a splash the caller already paints is waited for, not painted again", { timeout: 10_000 }, async () => {
@@ -169,7 +172,7 @@ test("the launch's sign-in dials anew instead of reusing an early connection", {
   await run.done;
   assert.deepEqual(
     run.events.slice(2),
-    ["close connections", "fade", `exchange ${BACKEND}/?token=token`, `load ${BACKEND}/`],
+    ["close connections", "fade", `exchange ${BACKEND}/api/auth/me?token=token&exchange=1`, `load ${BACKEND}/`],
   );
 });
 
@@ -216,7 +219,7 @@ test("a page that started beside the gateway is not loaded again", { timeout: 10
   run.exchange.resolve();
   await run.done;
   assert.deepEqual(events, ["early page goes on: the page"]);
-  assert.equal(run.events.at(-1), `exchange ${BACKEND}/?token=token`);
+  assert.equal(run.events.at(-1), `document ${BACKEND}/`);
   assert.deepEqual(monitored, ["monitor"]);
 });
 

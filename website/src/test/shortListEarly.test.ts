@@ -24,7 +24,7 @@ afterEach(() => {
 })
 
 describe('index.html early session list', () => {
-  it.each(['/', '/chat', '/chat/some-name', '/?token=abc', '/chat?sid=chat-1#msg'])('asks at %s', (address) => {
+  it.each(['/', '/chat', '/chat/some-name', '/chat?sid=chat-1#msg'])('asks at %s', (address) => {
     window.history.replaceState(null, '', address)
     run('/')
     // The chat the address may name comes after it (earlyChat.test.ts).
@@ -42,7 +42,7 @@ describe('index.html early session list', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it.each(['/settings', '/chatter', '/popout/chat', '/embed/chat', '/instance-pane/cap/chat', '/desktop-agent'])(
+  it.each(['/?token=abc', '/chat?sid=chat-1&token=abc', '/settings', '/chatter', '/popout/chat', '/embed/chat', '/instance-pane/cap/chat', '/desktop-agent'])(
     'does not ask at %s', (address) => {
       window.history.replaceState(null, '', address)
       run('/')

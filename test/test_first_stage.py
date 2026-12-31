@@ -16,6 +16,7 @@ import threading
 import time
 from pathlib import Path
 from types import FunctionType, SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from first_stage_helpers import (
@@ -176,6 +177,50 @@ async def test_every_answer_is_the_whole_applications(
     assert "x-crew-start" not in whole["/api/chat/short-list for the owner"].headers
 
 
+@pytest.mark.asyncio
+async def test_scoped_link_signs_in_before_takeover(tmp_path, monkeypatch) -> None:
+    build_page(tmp_path, monkeypatch)
+    async with opened(tmp_path, monkeypatch) as at:
+        link = generate_token(OWNER, extra=owner_mint_extra())
+        asked = asyncio.create_task(at.ask(f"/api/auth/me?token={link}&exchange=1"))
+        try:
+            await async_wait_until(lambda: asked.done() or bool(at.stage.runner._moved._waiters))
+            assert asked.done(), "the scoped exchange waited for takeover"
+            answer = asked.result()
+        finally:
+            asked.cancel()
+            await asyncio.gather(asked, return_exceptions=True)
+        assert answer.status == 200 and body_of(answer)["token_accepted"] is True
+        assert any(c.startswith("mc_refresh_") and "Path=/api/auth" in c for c in answer.cookies)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("configured_owner", ["", "another-owner"])
+async def test_handed_off_exchange_consumes_the_link_only_in_the_full_gateway(
+    tmp_path, monkeypatch, configured_owner
+) -> None:
+    from kiro_crew.platform import current_context
+
+    build_page(tmp_path, monkeypatch)
+    async with opened(tmp_path, monkeypatch) as at:
+        at.stage.state.owner_id = configured_owner
+        link = generate_token("U123", extra={"channel": "C1"})
+        with (
+            patch("kiro_crew.dashboard.token_auth.bind_token_peer") as bind,
+            patch.object(type(current_context().dashboard), "on_token_consumed") as consumed,
+        ):
+            waiting = await at.waits(f"/api/auth/me?exchange=1&token={link}")
+            try:
+                before_takeover = (bind.call_count, consumed.call_count)
+                async with whole_answers(at, monkeypatch):
+                    await await_until(waiting)
+            finally:
+                waiting.cancel()
+                await asyncio.gather(waiting, return_exceptions=True)
+            assert before_takeover == (0, 0)
+            assert (bind.call_count, consumed.call_count) == (1, 1)
+
+
 def _left_to_the_whole(at) -> dict[str, dict]:
     """Requests this stage has no word on."""
     port, good = at.stage.served_port, at.cookie()
@@ -201,6 +246,10 @@ def _left_to_the_whole(at) -> dict[str, dict]:
         "an app's token": {**listed, "cookie": at.cookie(app="some-app", extra={})},
         "an app's link": {"path": f"/?token={generate_token(OWNER, app='some-app')}"},
         "a link on a read": {"path": f"/api/ui-prefs?token={generate_token(OWNER)}"},
+        "an identity read": {"path": "/api/auth/me", "cookie": good},
+        "another user's exchange": {
+            "path": f"/api/auth/me?exchange=1&token={generate_token('U123')}"
+        },
         "a mint of a page": {
             "path": "/api/token/local",
             "headers": {**secret, "Origin": f"http://localhost:{port}"},

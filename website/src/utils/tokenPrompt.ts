@@ -13,6 +13,12 @@ function decodePayload(token: string): Record<string, unknown> | null {
   }
 }
 
+/** Only renewable dashboard links defer their cookies to the browser's scoped request. */
+export function exchangesCookiePair(token: string): boolean {
+  const claims = decodePayload(token)
+  return !!claims && !claims.app && String(claims.no_refresh) !== '1'
+}
+
 /** Extract a prompt from a presigned token's payload (channel challenge-and-redirect). */
 export function extractPromptFromToken(token: string): string | null {
   const payload = decodePayload(token)

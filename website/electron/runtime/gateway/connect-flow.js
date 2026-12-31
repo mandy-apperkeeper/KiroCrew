@@ -165,12 +165,15 @@ async function showLoadingThenConnect(deps,
           // The page may be there already, waiting for this sign-in (early-page.js).
           let there = false;
           const load = await (0, deps.loadDashboardWithToken)(
-            webContents, (0, deps.dashboardEntryUrl)(targetBackendUrl, initialPath), token,
-            async (served) => {
-              if (window.isDestroyed()) return false;
-              if (served) there = await early?.signedIn(served) === true;
-              else early?.abandon("the sign-in failed");
-              return !there && !window.isDestroyed();
+            webContents, targetBackendUrl, token, {
+              url: (0, deps.dashboardEntryUrl)(targetBackendUrl, initialPath),
+              mayLoad: early ? async (served) => {
+                if (window.isDestroyed()) return false;
+                if (served) there = await early.signedIn(served) === true;
+                else early.abandon("the sign-in failed");
+                return !there && !window.isDestroyed();
+              } : undefined,
+              stillCurrent: () => !window.isDestroyed(),
             },
           );
           if (window.isDestroyed()) return;

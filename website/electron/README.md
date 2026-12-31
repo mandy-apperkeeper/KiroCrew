@@ -602,12 +602,12 @@ each launch to get a fresh JWT — no manual paste required.
 3. Fallback: show manual token prompt
 ```
 
-A token from step 1 or 2, or one pasted into the step 3 prompt, is sent once,
-on a `GET` for the same page with `?token=…` made through the window's own
-session, whose response sets the session cookie. The dashboard then loads with
-no token in its address, so the page address Chromium writes beside every
-console line in `chromium.log` carries no credential (`loadDashboardWithToken`
-in `token-retry.js`).
+The window sends its token to `<mount>/api/auth/me?token=…&exchange=1` through its own
+session. This lets the gateway see refresh cookies from other ports during sign-in.
+An early-loaded page checks the signed-in document and its content security policy.
+If the scoped request gives no verdict, the window can retry the original page
+directly. The window navigates with a clean address in every case, so Chromium's
+page-address logging carries no credential (`loadDashboardWithToken`).
 
 When the session lapses while the page is open and its silent refresh cannot
 recover it, the main dashboard window asks the app once, through

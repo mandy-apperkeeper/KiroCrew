@@ -913,6 +913,15 @@ def _signed_app_claim(token: str) -> str:
     return app if isinstance(app, str) else ""
 
 
+def unverified_token_claims(token: str) -> dict:
+    """Read claims for routing and refusals. The auth middleware validates the credential."""
+    try:
+        claims = json.loads(_b64url_decode(token.partition(".")[0]))
+    except Exception:
+        return {}
+    return claims if isinstance(claims, dict) else {}
+
+
 def claims_an_app_unverified(token: str) -> bool:
     """Whether *token* CLAIMS an ``app`` identity, without verifying its signature.
 
@@ -932,11 +941,7 @@ def claims_an_app_unverified(token: str) -> bool:
     correct to read this to decide what a caller may reach: use the ``app_name``
     that ``validate_token_with_app`` returns, which is signature-checked.
     """
-    try:
-        data = json.loads(_b64url_decode(token.split(".")[0]))
-    except Exception:
-        return False
-    return bool(isinstance(data, dict) and data.get("app"))
+    return bool(unverified_token_claims(token).get("app"))
 
 
 def requires_verified_peer_unverified(token: str) -> bool:

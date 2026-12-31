@@ -55,6 +55,7 @@ ALLOWED_ROUTES: dict[str, frozenset[str]] = {
     "/logo.png": _GET,
     "/favicon.ico": _GET,
     "/api/theme/boot": _GET,
+    "/api/auth/me": frozenset({"GET"}),
     # Liveness only. No readiness: this gateway is not ready for app traffic.
     "/api/health": _GET,
     "/api/live": _GET,
@@ -172,8 +173,13 @@ def applies(exc: BaseException | None) -> bool:
 @web.middleware
 async def _allow_list_middleware(request: web.Request, handler: Any) -> web.StreamResponse:
     """Outermost layer: anything off the allow-list is 404, including WebSockets."""
-    if request.headers.get("Upgrade", "").lower() == "websocket" or not allowed(
-        request.method, request.path
+    identity_read = request.path == "/api/auth/me" and not (
+        request.query.get("token") and request.query.get("exchange") == "1"
+    )
+    if (
+        identity_read
+        or request.headers.get("Upgrade", "").lower() == "websocket"
+        or not allowed(request.method, request.path)
     ):
         raise web.HTTPNotFound(text='{"error":"not found"}', content_type="application/json")
     return await handler(request)
@@ -290,6 +296,7 @@ async def build_app(port: int, owner_id: str) -> web.Application:
     from kiro_crew.dashboard import handlers
     from kiro_crew.dashboard import server as facade
     from kiro_crew.dashboard.boot_id import BOOT_BOUND_LOCAL_MINTS_KEY
+    from kiro_crew.dashboard.handlers.auth_refresh import api_auth_me
     from kiro_crew.dashboard.token_auth import token_auth_middleware
     from kiro_crew.dashboard.token_auth_tokens import warm_auth_singletons
     from kiro_crew.dashboard.urls import build_allowed_origins
@@ -316,6 +323,7 @@ async def build_app(port: int, owner_id: str) -> web.Application:
         token_auth_middleware(port=port, local_only=True, spa_shell_handler=handlers.index),
     ]
     app.router.add_get("/", handlers.index)
+    app.router.add_get("/api/auth/me", api_auth_me, allow_head=False)
     app.router.add_get("/logo.png", handlers.logo)
     app.router.add_get("/favicon.ico", handlers.logo)
     app.router.add_get("/api/theme/boot", handlers.api_theme_boot)

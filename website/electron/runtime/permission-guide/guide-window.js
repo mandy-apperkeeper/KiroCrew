@@ -89,7 +89,7 @@ function createGuideWindow({
       log(`permission guide: sign-in token failed: ${err && err.message}`);
     }
     if (guide !== win || guide.isDestroyed()) return;
-    await loadDashboardWithToken(guide.webContents, guideUrlFor(backendUrl, grant), token);
+    await loadDashboardWithToken(guide.webContents, backendUrl, token, { url: guideUrlFor(backendUrl, grant) });
   }
 
   function lost(guide) {

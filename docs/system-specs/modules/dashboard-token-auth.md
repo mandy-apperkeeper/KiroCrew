@@ -3216,6 +3216,40 @@ Note: Loopback is accepted by `origin.check_origin()`'s no-Origin CSRF branch, s
 - `Secure`: conditional on `is_https_request(request)`, same rule as the access cookie
 - `max_age`: remaining seconds from the refresh `session_exp`, bounded by refresh-token validation (`test_tr_u_04_session_exp_within_max`).
 
+### Cookies shared across ports
+
+A successful exchange or rotation prunes when visible per-port Crew cookies exceed
+6 KiB or the next refresh request's projected Cookie header exceeds 8190 bytes.
+Lapsed foreign cookies go first. Both budgets preserve the remaining cookies of
+every port whose newest token was issued within `MAX_SESSION_TTL_SECS`. Idle ports
+go oldest-issued first until the budgets are met. If removing all idle ports would
+still leave the header over 8190 bytes, only the 6 KiB threshold calls for removing
+idle ports. The projection uses the incoming wire length and replaces the current
+port's cookies with the values set on the response.
+
+On an HTML navigation with a renewable dashboard link, the browser removes the
+token from the address and sends it on a same-origin
+`GET /api/auth/me?token=…&exchange=1` under the dashboard mount. Electron
+uses this exchange in the window's cookie jar. It sends refresh-only siblings
+at their existing paths, so the gateway can install the new pair and expire
+selected cookies in the same response. The first-stage listener completes a
+local owner's exchange and leaves other subjects to the full gateway before
+consuming the link. The LTS sign-in gateway accepts this scoped exchange.
+A proxy must forward `GET <mount>/api/auth/me` with its query string and return
+all `Set-Cookie` headers from the gateway to the browser.
+
+Both clients suppress the referrer, disable caching, refuse redirects, and
+bound each request to ten seconds. A definite refusal ends the exchange.
+An unavailable or unreadable scoped response can fall back to the original
+page with its smaller Cookie header. If the page succeeds and the link carries
+a chat action, the browser asks `GET /api/auth/me?token=…` to confirm that
+exact link. Only an affirmative `token_accepted` verdict authorizes the action.
+On a path that hides refresh cookies, each visible foreign access cookie
+provides the size estimate for its own missing partner. Evicting that port
+expires the access cookie at `/` and its partner at the configured refresh
+path. A port with neither cookie visible contributes no estimate. A proxy
+must admit the incoming request before the gateway can trim it.
+
 ## Error Handling
 
 | Scenario | HTTP Status | Response Format |

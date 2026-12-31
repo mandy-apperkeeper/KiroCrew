@@ -231,7 +231,7 @@ test("the panel signs in, then loads the dashboard's desktop agent route without
   press();
   const wc = h.panel().webContents;
   assert.equal(await wc.loaded, `${BACKEND_URL}${PANEL_PATH}`);
-  assert.deepEqual(wc.fetches, [`${BACKEND_URL}${PANEL_PATH}?token=minted-token`]);
+  assert.deepEqual(wc.fetches, [`${BACKEND_URL}/api/auth/me?token=minted-token&exchange=1`]);
   assert.deepEqual(wc.loads, [`${BACKEND_URL}${PANEL_PATH}`]);
   assert.equal(h.panel()._mcBackendUrl, BACKEND_URL);
 });

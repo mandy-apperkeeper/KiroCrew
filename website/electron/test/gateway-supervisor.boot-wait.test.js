@@ -161,7 +161,7 @@ test("a credential published while the gateway is too busy to answer still signs
   const window = splashWindow();
   const exchanges = [];
   window.webContents.session = {
-    fetch: async (url) => { exchanges.push(url); return { arrayBuffer: async () => {} }; },
+    fetch: async (url) => { exchanges.push(url); return Response.json({ token_accepted: true }); },
   };
   // The page loads, and the window is closed right after, which ends the connect.
   window.webContents.loadURL = async (url) => { exchanges.push(`load ${url}`); window.isDestroyed = () => true; };
@@ -185,7 +185,7 @@ test("a credential published while the gateway is too busy to answer still signs
   t.mock.timers.tick(25);
   await settle();
   await connecting;
-  assert.deepEqual(exchanges, ["http://localhost:5476/?token=minted", "load http://localhost:5476/"]);
+  assert.deepEqual(exchanges, ["http://localhost:5476/api/auth/me?token=minted&exchange=1", "load http://localhost:5476/"]);
 });
 
 test("main.js spawns the gateway after the update steps and before it builds the window", () => {

@@ -140,7 +140,7 @@ test("a first launch signs in when its hook outlasts the second and the credenti
     webContents: Object.assign(new EventEmitter(), {
       isDestroyed: () => false,
       async loadURL(url) { loads.push(`load ${url}`); },
-      session: { fetch: async (url) => { loads.push(`exchange ${url}`); return { arrayBuffer: async () => {} }; } },
+      session: { fetch: async (url) => { loads.push(`exchange ${url}`); return Response.json({ token_accepted: true }); } },
     }),
   };
   const connecting = showLoadingThenConnect({
@@ -169,7 +169,7 @@ test("a first launch signs in when its hook outlasts the second and the credenti
   published = true;
   hookOver();
   await connecting;
-  assert.deepEqual(loads, [`exchange ${BACKEND}/?token=minted`, `load ${BACKEND}/`]);
+  assert.deepEqual(loads, [`exchange ${BACKEND}/api/auth/me?token=minted&exchange=1`, `load ${BACKEND}/`]);
 });
 
 test("a child that exits ends the looking", async () => {

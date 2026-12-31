@@ -349,20 +349,17 @@ def _expire_foreign_port_cookies(
 ) -> None:
     """Expire per-port auth cookies left behind by gateways on OTHER ports.
 
-    Keeps the shared 127.0.0.1 cookie jar from growing past aiohttp's header
-    limit (see ``refresh_tokens.foreign_port_cookies``). Runs on the refresh
-    happy path, which — unlike the initial page mint — sees BOTH cookie types
-    because ``/api/auth/refresh`` matches the access (``/``) and refresh
-    (``/api/auth``) cookie paths, so one refresh cycle trims the whole jar.
-
-    Only cookies ``prunable_foreign_port_cookies`` picks (none on a small jar,
-    the longest-unissued ports first on a large one), so co-existing live
-    gateways in one browser keep their sessions.
+    The refresh endpoint receives both access and refresh cookies. Budget the
+    next request using the pair this response will install.
     """
     port = request.app.get("port", 7777)
     current = _cookie_port_from_host(request, port)
     for name, path in prunable_foreign_port_cookies(
-        request.cookies, current, refresh_cookie_path(request)
+        request.cookies,
+        current,
+        refresh_cookie_path(request),
+        header_bytes=len(request.headers.get("Cookie", "").encode("utf-8", "surrogateescape")),
+        response_cookies=resp.cookies,
     ):
         resp.set_cookie(name, "", max_age=0, path=path)
 
@@ -407,7 +404,7 @@ async def api_auth_me(request: web.Request) -> web.Response:
     refresh. ``refresh_exp`` is included so the UI can warn the user of
     pending re-auth (e.g., 'session expires in 2 days').
 
-    ``token_accepted`` reports whether the request's own ``?token=`` is the
+    ``token_accepted`` reports whether the request's sign-in link is the
     credential that authenticated it. This endpoint is not owner-gated, so an
     owner-denied session answers 200 here on its cookie alone and an invalid
     query token is silently replaced by that cookie; a caller exchanging a
@@ -420,6 +417,10 @@ async def api_auth_me(request: web.Request) -> web.Response:
     Shared Crew teammate clears the owner gate too, yet reads ``False`` here: the
     host's own first-run state is not theirs to answer.
     """
+    if request.query.get("token") and request.query.get("exchange") == "1":
+        from kiro_crew.dashboard.page_files import page_link_result
+
+        return page_link_result(request)
     user_id = request.get("user", "")
     if not user_id:
         return web.json_response({"error": "unauthenticated"}, status=401)

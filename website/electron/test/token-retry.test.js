@@ -164,7 +164,7 @@ describe("loadDashboardWithToken", () => {
       session: {
         fetch: async (url, init) => {
           calls.push(["fetch", url, init]);
-          return fetchImpl();
+          return fetchImpl(url, init);
         },
       },
       isDestroyed: () => false,
@@ -175,26 +175,41 @@ describe("loadDashboardWithToken", () => {
   it("signs in through the window's session, then loads the page without the token", async () => {
     // Chromium logs the page's address beside every console line, so the token
     // goes on a request on the page's own origin and never into the address.
-    const contents = fakeContents(async () => ({ ok: true, headers: new Headers(), text: async () => "" }));
+    const contents = fakeContents(async () => Response.json({ token_accepted: true }));
     const token = "token with spaces & punctuation?";
-    await loadDashboardWithToken(contents, "http://localhost:5476/chat?new=1", token);
+    await loadDashboardWithToken(contents, "http://localhost:5476", token, {
+      url: "http://localhost:5476/chat?new=1",
+    });
 
     assert.equal(contents.calls.length, 2);
     const [[firstKind, exchangeUrl, init], [secondKind, loaded]] = contents.calls;
     assert.equal(firstKind, "fetch");
     // Bounded: the boot path starts the liveness monitor only after the load.
     assert.ok(init.signal instanceof AbortSignal);
-    // The very request a tokened load made, so any gateway that took one takes this.
     const exchange = new URL(exchangeUrl);
     assert.equal(exchange.origin, "http://localhost:5476");
-    assert.equal(exchange.pathname, "/chat");
-    assert.equal(exchange.searchParams.get("new"), "1");
+    assert.equal(exchange.pathname, "/api/auth/me");
+    assert.equal(init.credentials, "include");
+    assert.equal(init.redirect, "error");
+    assert.equal(exchange.searchParams.has("new"), false);
     assert.deepEqual(exchange.searchParams.getAll("token"), [token]);
     assert.deepEqual([secondKind, loaded], ["load", "http://localhost:5476/chat?new=1"]);
   });
 
+  it("exchanges the token under the configured dashboard mount", async () => {
+    for (const mount of ["https://host/kirocrew/", "https://host/kirocrew"]) {
+      for (const url of [mount, "https://host/kirocrew/chat?new=1#focus"]) {
+        const contents = fakeContents(async () => Response.json({ token_accepted: true }));
+        await loadDashboardWithToken(contents, mount, "link", { url });
+        const [[, exchange], [, loaded]] = contents.calls;
+        assert.equal(exchange, "https://host/kirocrew/api/auth/me?token=link&exchange=1");
+        assert.equal(loaded, url);
+      }
+    }
+  });
+
   it("loads nothing into a window closed during the exchange", async () => {
-    const contents = fakeContents(async () => ({ ok: true, headers: new Headers(), text: async () => "" }));
+    const contents = fakeContents(async () => Response.json({ token_accepted: true }));
     contents.isDestroyed = () => contents.calls.length > 0;
     await loadDashboardWithToken(contents, "http://localhost:5476", "secret-link");
 
@@ -208,15 +223,31 @@ describe("loadDashboardWithToken", () => {
       [async () => ({ ok: false, headers, text: async () => "<html>" }), null],
       [async () => { throw new Error("net::ERR_CONNECTION_REFUSED"); }, null],
     ]) {
-      const contents = fakeContents(fetchImpl);
+      const contents = fakeContents(async (url) => new URL(url).pathname === "/api/auth/me"
+        ? Response.json({ token_accepted: true }) : fetchImpl());
       const asked = [];
-      const load = await loadDashboardWithToken(contents, "http://localhost:5476", "secret-link", (page) => {
-        asked.push(page);
-        return false;
+      const load = await loadDashboardWithToken(contents, "http://localhost:5476", "secret-link", {
+        mayLoad: (page) => {
+          asked.push(page);
+          return false;
+        },
       });
       assert.deepEqual(asked, [served]);
       assert.deepEqual(load, {});
-      assert.deepEqual(contents.calls.map(([kind]) => kind), ["fetch"]);
+      assert.deepEqual(contents.calls.map(([kind]) => kind), ["fetch", "fetch"]);
+      assert.equal(contents.calls[1][1], "http://localhost:5476/");
+    }
+  });
+
+  it("retries an unreadable exchange on the page only while the window still belongs to its crew", async () => {
+    for (const current of [true, false]) {
+      const contents = fakeContents(async () => new Response("<html>"));
+      await loadDashboardWithToken(contents, "http://localhost:5476", "link", {
+        url: "http://localhost:5476/chat", stillCurrent: () => current,
+      });
+      assert.deepEqual(contents.calls.map(([kind, url]) => [kind, new URL(url).pathname]), current
+        ? [["fetch", "/api/auth/me"], ["fetch", "/chat"], ["load", "/chat"]]
+        : [["fetch", "/api/auth/me"]]);
     }
   });
 

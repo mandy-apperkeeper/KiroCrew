@@ -58,7 +58,7 @@ function fakeElectron() {
         session: {
           fetch: async (url) => {
             exchanges.push(url);
-            return { arrayBuffer: async () => new ArrayBuffer(0) };
+            return Response.json({ token_accepted: true });
           },
         },
         isDestroyed: () => win.destroyed,
@@ -179,7 +179,7 @@ test("an openOnEnable overlay opens hidden, sandboxed, on the host's own route",
   assert.match(state.fetches[0].url, /\/api\/apps\?window_level=2&token=tok$/);
   assert.strictEqual(fake.created.length, 1);
   const [win] = fake.created;
-  assert.deepStrictEqual(fake.exchanges, [`${BACKEND}/popout/desktop/pets/pet?token=tok`]);
+  assert.deepStrictEqual(fake.exchanges, [`${BACKEND}/api/auth/me?token=tok&exchange=1`]);
   assert.deepStrictEqual(win.loaded, [`${BACKEND}/popout/desktop/pets/pet`], "the address carries no token");
   assert.strictEqual(win.opts.show, false);
   assert.strictEqual(win.opts.transparent, true);
@@ -724,7 +724,7 @@ test("NEGATIVE: an error document is never revealed, and a later tick reloads it
   await host.reconcileOnce();
   const page = `${BACKEND}/popout/desktop/pets/pet`;
   assert.deepStrictEqual(pet.loaded, [page, page], "the reload signs in again without a token in the address");
-  assert.deepStrictEqual(fake.exchanges, [`${page}?token=tok`, `${page}?token=tok`]);
+  assert.deepStrictEqual(fake.exchanges, [`${BACKEND}/api/auth/me?token=tok&exchange=1`, `${BACKEND}/api/auth/me?token=tok&exchange=1`]);
   pet.webContents.events["did-navigate"]({}, pet.loaded[1], 200);
   fake.ipc[CHANNELS.ready](fromWindow(pet));
   assert.strictEqual(pet.isVisible(), true);
@@ -981,9 +981,9 @@ test("gatewayChoice: a chosen crew where the app is on gets the app's windows, a
   assert.deepStrictEqual(back, { ok: true, chosen: "self", showing: "self" });
   assert.deepStrictEqual(fake.created[2].loaded, [`${BACKEND}/popout/desktop/pets/panel`]);
   assert.deepStrictEqual(fake.exchanges, [
-    `${BACKEND}/popout/desktop/pets/panel?token=tok`,
-    "http://localhost:7778/popout/desktop/pets/panel?token=remote-tok",
-    `${BACKEND}/popout/desktop/pets/panel?token=tok`,
+    `${BACKEND}/api/auth/me?token=tok&exchange=1`,
+    "http://localhost:7778/api/auth/me?token=remote-tok&exchange=1",
+    `${BACKEND}/api/auth/me?token=tok&exchange=1`,
   ], "each gateway signs its own window in with its own token");
 });
 
@@ -1197,7 +1197,7 @@ async function onCrew(t) {
   t.after(() => host.stop());
   const [remote] = ctx.fake.created;
   assert.deepStrictEqual(remote.loaded, ["http://localhost:7778/popout/desktop/pets/panel"]);
-  assert.deepStrictEqual(ctx.fake.exchanges, ["http://localhost:7778/popout/desktop/pets/panel?token=remote-tok"]);
+  assert.deepStrictEqual(ctx.fake.exchanges, ["http://localhost:7778/api/auth/me?token=remote-tok&exchange=1"]);
   remote.webContents.url = remote.loaded[0];
   // The crew disconnects, freeing its port, and another crew is given it.
   crew.instances = [{ ...CONNECTED, status: { state: "disconnected" } }, { ...CONNECTED, id: "other", name: "Other" }];
@@ -1213,7 +1213,7 @@ test("gatewayChoice: a window opened on a reused crew target loads only if that 
   const notes = fake.created[1];
   await Promise.all([...host._pendingLoads]);
   assert.deepStrictEqual(notes.loaded, [], "the crew's token never goes to the port's new owner");
-  assert.ok(!fake.exchanges.some((url) => url.includes("/notes")), fake.exchanges.join(" "));
+  assert.equal(fake.exchanges.length, 1, "only the original panel signed in");
   assert.strictEqual(notes.isDestroyed(), true);
   assert.strictEqual(host._targets.get("pets")?.instanceId ?? "self", "self", "the target is dropped");
   await host.reconcileOnce();
@@ -1234,7 +1234,7 @@ test("gatewayChoice: a crew that gives up its port while a window signs in never
     return signIn(url, init);
   };
   await Promise.all([...host._pendingLoads]);
-  assert.ok(fake.exchanges.some((url) => url.includes("/notes")), "it was still the crew's port when it signed in");
+  assert.deepEqual(fake.exchanges, Array(2).fill("http://localhost:7778/api/auth/me?token=remote-tok&exchange=1"));
   assert.deepStrictEqual(notes.loaded, [], "the signed-in load never goes to the port's new owner");
   assert.strictEqual(notes.isDestroyed(), true);
   assert.strictEqual(host._targets.get("pets")?.instanceId ?? "self", "self", "the target is dropped");

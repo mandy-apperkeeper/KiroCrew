@@ -304,6 +304,23 @@ async def test_every_dashboard_route_but_the_allow_list_is_refused(with_owner_to
 
 
 @pytest.mark.asyncio
+async def test_lts_serves_only_the_scoped_link_exchange() -> None:
+    client, port = await _client()
+    try:
+        link = generate_token("local-startup")
+        path = "/api/auth/me"
+        for query in ("", "?exchange=1", f"?token={link}"):
+            assert (await client.get(path + query, cookies=_owner_cookie(port))).status == 404
+        response = await client.get(path, params={"exchange": "1", "token": link})
+        assert response.status == 200
+        assert await response.json() == {"token_accepted": True}
+        assert f"mc_token_{port}" in response.cookies
+        assert response.cookies[f"mc_refresh_{port}"]["path"] == "/api/auth"
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
 async def test_a_websocket_upgrade_on_an_allowed_path_is_refused() -> None:
     client, _port = await _client()
     try:

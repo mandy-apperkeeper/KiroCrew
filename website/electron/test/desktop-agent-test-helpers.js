@@ -80,7 +80,7 @@ function fakeWebContents({ url = `${BACKEND_URL}/chat` } = {}) {
     session: {
       fetch: async (target) => {
         wc.fetches.push(target);
-        return { arrayBuffer: async () => new ArrayBuffer(0) };
+        return Response.json({ token_accepted: true });
       },
     },
     loadURL(target) {

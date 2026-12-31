@@ -109,7 +109,7 @@ test("macOS New Window opens the blank-session route on the existing gateway", (
 test("connection-window 403 retry resolves its path through dashboardUrlFor", () => {
   assert.match(
     WINDOW_SOURCE,
-    /const target = dashboardUrlFor\(connectionBackendUrl, retryTarget\);\s*await loadDashboardWithToken\(connWin\.webContents, target, tokenValue\);/,
+    /const target = dashboardUrlFor\(connectionBackendUrl, retryTarget\);\s*await loadDashboardWithToken\(connWin\.webContents, connectionBackendUrl, tokenValue, \{ url: target \}\);/,
   );
   assert.doesNotMatch(WINDOW_SOURCE, /new URL\(retryTarget/);
 });

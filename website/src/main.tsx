@@ -69,7 +69,7 @@ import { installScrollReveal } from './lib/scrollReveal'
 import { installSwConnectedProbe } from './lib/swConnectedProbe'
 import { captureSafeReload, reloadKeepingSafe } from './lib/safeReload'
 import { failedChunkUrl, runningEntryScript, settleReloadBudget, takeReload, watchChunkLoaded } from './lib/preloadReloadBudget'
-import { captureUrlToken } from './lib/urlToken'
+import { captureUrlToken, exchangePageLink, hasUrlToken } from './lib/urlToken'
 import {
   hasUnreconciledKeys,
   hydrateUiPrefs,
@@ -86,6 +86,9 @@ import './styles/crew-notes.css'
 // A chat widget that names an icon loads it too, through this loader, which
 // never reloads the page when the chunk is gone (lib/widgetIconRegistry.ts).
 setWidgetIconRegistryLoader(() => loadAppRegistry({ demanded: false }))
+
+const pageLink = exchangePageLink()
+const signedIntent = pageLink ? await pageLink && hasUrlToken() : false
 
 // Initialize RUM as early as possible
 initRum(__APP_VERSION__)
@@ -360,10 +363,9 @@ if (isEmbeddedPane()) installPaneLeaseAnswer()
 
 // (See the block above announceBoot for why the first-time boot may reload.)
 function boot(startSync: boolean): void {
-  // The sign-in token leaves the address bar before any screen renders, the
-  // first-run setup gate included. Not earlier: the prefs-restore reload below
-  // must still carry it, or the reloaded page loses a signed link's prompt.
-  captureUrlToken()
+  // The scoped exchange already captured a renewable link. Other links are
+  // captured here so they survive a preferences reload before the first render.
+  if (!pageLink) captureUrlToken()
   // catalogReady never rejects: a failed catalog fetch renders English (see its
   // definition for how the language is reconciled first).
   void catalogReady.then(() => {
@@ -394,6 +396,9 @@ if (isRelayedPane()) {
   void seedPaneDrafts()
     .then(() => { mirrorPaneDrafts(); return hydrateUiPrefs() })
     .then(() => boot(false), () => boot(false))
+} else if (signedIntent && (needsHydrate() || hasUnreconciledKeys())) {
+  // Keep the signed action in memory. A preferences reload resumes on the next ordinary visit.
+  boot(false)
 } else if (needsHydrate()) {
   void hydrateUiPrefs().then(
     (restored) => {

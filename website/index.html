@@ -2,6 +2,7 @@
 <html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8" />
+  <meta name="kirocrew-page-link-exchange" content="1" />
   <!-- `interactive-widget=resizes-content`: the default, `resizes-visual`, shrinks only
        the VISUAL viewport when the software keyboard opens. The layout viewport keeps
        its full height, so `vh`, `dvh` and `position:fixed; inset:0` all keep laying out
@@ -86,7 +87,8 @@
       (function () {
         var base = '%BASE_URL%'
         var path = location.pathname
-        if (window.self !== window.top) return
+        var asked = new URLSearchParams(location.search)
+        if (window.self !== window.top || asked.has('token')) return
         if (path !== base && path !== base + 'chat' && path.indexOf(base + 'chat/') !== 0) return
         window.__mcShortList = fetch(base + 'api/chat/short-list')
         window.__mcShortList.catch(function () {})
@@ -94,7 +96,6 @@
         // it (src/api/earlyChat.ts): the chat the address names, or on a bare chat
         // address the one this browser showed last. None for a load that opens no chat
         // by itself: a new chat, and the reload after a crash (src/lib/safeReload.ts).
-        var asked = new URLSearchParams(location.search)
         if (asked.get('new') === '1' || asked.get('safe') === '1') return
         var bare = path === base || path === base + 'chat' || path === base + 'chat/'
         var chat = asked.get('sid') || asked.get('slot') || (bare && localStorage.getItem('mc-active-slot-chat'))

@@ -410,7 +410,7 @@ function setupWindowContents(deps, win, windowBackendUrl) {
       if (!token) return;
       event.preventDefault();
       const target = (0, deps.dashboardUrlFor)(windowBackendUrl, (0, deps.dashboardRetryPath)(url, windowBackendUrl));
-      void (0, deps.loadDashboardWithToken)(view.webContents, target, token);
+      void (0, deps.loadDashboardWithToken)(view.webContents, windowBackendUrl, token, { url: target });
     });
 
     // Do not leak the dashboard URL/token as a Referer (dashboardRequestHeaders).

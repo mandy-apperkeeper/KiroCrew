@@ -14,6 +14,11 @@ from kiro_crew.dashboard.instance_pane_marker import relayed_by_pane
 _LOCAL_DASHBOARD_OWNER_SUBJECTS = frozenset({"local-app", "local-startup"})
 
 
+def is_host_owner_subject(caller: str, owner_id: str) -> bool:
+    """Match a dashboard subject against the configured or implicit local owner."""
+    return caller == owner_id if owner_id else caller in _LOCAL_DASHBOARD_OWNER_SUBJECTS
+
+
 def is_host_owner_dashboard_request(request: web.Request) -> bool:
     """Return whether request has a configured or implicit local owner identity.
 
@@ -26,9 +31,7 @@ def is_host_owner_dashboard_request(request: web.Request) -> bool:
     caller = str(request.get("user") or "")
     if "app" not in request or request["app"] != "" or not caller:
         return False
-    if owner_id:
-        return caller == owner_id
-    return caller in _LOCAL_DASHBOARD_OWNER_SUBJECTS
+    return is_host_owner_subject(caller, owner_id)
 
 
 def is_owner_dashboard_request(request: web.Request) -> bool:

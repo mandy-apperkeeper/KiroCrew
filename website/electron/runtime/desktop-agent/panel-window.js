@@ -246,7 +246,7 @@ function createPanelWindow({
       log(`desktop agent panel: sign-in token failed: ${err && err.message}`);
     }
     if (!alive() || wc !== win.webContents) return;
-    await loadDashboardWithToken(wc, dashboardUrlFor(backendUrl, PANEL_PATH), token);
+    await loadDashboardWithToken(wc, backendUrl, token, { url: dashboardUrlFor(backendUrl, PANEL_PATH) });
   }
 
   function create() {

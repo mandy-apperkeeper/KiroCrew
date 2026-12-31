@@ -43,8 +43,8 @@ from kiro_crew.dashboard.origin import (
 from kiro_crew.dashboard.refresh_tokens import (  # noqa: F401  # REFRESH_COOKIE_PATH: re-export
     MAX_REFRESH_TTL_SECS,
     REFRESH_COOKIE_PATH,
+    _refresh_cookie_path_hidden,
     bind_chain_peer,
-    cookie_jar_needs_pruning,
     foreign_port_cookies,
     generate_refresh_token,
     prunable_foreign_port_cookies,
@@ -1305,6 +1305,7 @@ def token_auth_middleware(
         # Extract session_exp for cookie and IP binding on first query-param use
         session_exp = 0.0
         session_token = token
+        defer_binding = False
         if not from_cookie:
             _link_nonce = ""
             _embed_parent_port = ""
@@ -1453,58 +1454,57 @@ def token_auth_middleware(
                 # a dict lookup under a lock the write never holds across its
                 # I/O, so it stays inline even while that write is slow.
                 await asyncio.to_thread(_get_revoked_store().revoke, _link_nonce, session_exp)
-            # Bind the SESSION token (what becomes the cookie) to the peer key,
-            # not the consumed URL token. ``proxied`` is recorded so Security
-            # Posture can tell the user whether that pin is per-client or shared
-            # with everyone behind a same-host tunnel — it does not affect the
-            # binding itself. A session pinned to a daemon-verified tailnet peer
-            # is per-client even though the request is proxied, so the flag is
-            # only set when NO peer resolved.
-            bound_peer_key = _session_peer_key or peer_key
-            bind_token_peer(
-                session_token,
-                bound_peer_key,
-                session_exp,
-                proxied=is_proxied_request(request) and peer is None,
-            )
-            if peer is not None:
-                # The one permission decision that changes state: this session
-                # is now pinned to a verified identity and the audit trail
-                # re-attributes to a login. One SEL row per session, at bind —
-                # not per request, which would only add volume.
-                _sel_fn().log_api_access(
-                    caller=peer.login,
-                    forwarded=is_proxied_request(request),
-                    operation="tailnet_peer_bind",
-                    outcome="granted",
-                    source="token_auth",
-                    resources=bound_peer_key,
+            # Only known static document routes may postpone binding until the response
+            # identifies a bundle that can complete sign-in on the refresh-cookie path.
+            if (
+                spa_shell_handler is not None
+                and not app_name
+                and not _no_refresh
+                and request.method == "GET"
+                and "text/html" in request.headers.get("Accept", "")
+                and _is_spa_shell_request(request)
+            ):
+                defer_binding = (
+                    handler is spa_shell_handler
+                    or request.match_info.handler is spa_shell_handler
+                    or isinstance(request.match_info.http_exception, web.HTTPNotFound)
                 )
+                if not defer_binding and request.path.startswith("/go/"):
+                    from kiro_crew.dashboard.handlers.guide_link import go_page
 
-            # Token-consumption anchor seam (Default: no-op, OSS-identical). A
-            # Slack challenge-redirect link, once opened on a verified device,
-            # consumes its token here — the edition opens the bounded per-(user,
-            # channel) auth window that lets follow-up Slack traffic flow inline.
-            # channel/thread_ts ride the token's signed ``extra`` payload (``data``);
-            # absent for non-challenge tokens, so the window is only opened for a
-            # real challenge exchange. Fail-safe: ``safe_context_call`` swallows an
-            # observer error (fallback=None) so it never blocks token consumption /
-            # login, while still re-raising ``PlatformCompositionError`` — the boot
-            # invariant that a mis-composed edition MUST abort rather than silently
-            # degrade. Do NOT wrap this in a bare ``except Exception``: that is
-            # exactly the swallow ``safe_context_call`` centralizes to prevent.
-            _chan = str(data.get("channel", "")) if isinstance(data, dict) else ""
-            _thread = (data.get("thread_ts") if isinstance(data, dict) else None) or None
-            if _chan:
-                from kiro_crew.platform import current_context, safe_context_call
+                    defer_binding = request.match_info.handler is go_page
 
-                safe_context_call(
-                    lambda: current_context().dashboard.on_token_consumed(
-                        user_id, _chan, session_exp, _thread
-                    ),
-                    fallback=None,
-                    log_message="dashboard.on_token_consumed observer failed",
+            def bind_link_session() -> None:
+                bound_peer_key = _session_peer_key or peer_key
+                bind_token_peer(
+                    session_token,
+                    bound_peer_key,
+                    session_exp,
+                    proxied=is_proxied_request(request) and peer is None,
                 )
+                if peer is not None:
+                    _sel_fn().log_api_access(
+                        caller=peer.login,
+                        forwarded=is_proxied_request(request),
+                        operation="tailnet_peer_bind",
+                        outcome="granted",
+                        source="token_auth",
+                        resources=bound_peer_key,
+                    )
+                channel = data.get("channel") if isinstance(data, dict) else None
+                if channel:
+                    from kiro_crew.platform import current_context, safe_context_call
+
+                    safe_context_call(
+                        lambda: current_context().dashboard.on_token_consumed(
+                            user_id, str(channel), session_exp, data.get("thread_ts") or None
+                        ),
+                        fallback=None,
+                        log_message="dashboard.on_token_consumed observer failed",
+                    )
+
+            if not defer_binding:
+                bind_link_session()
 
         # Expose authenticated identity to handlers (deny-by-default)
         request["user"] = user_id
@@ -1529,7 +1529,8 @@ def token_auth_middleware(
             # embed-parent claim so app web origins are served on it too.
             from kiro_crew.apps.pane_ports import note_pane_request
 
-            await note_pane_request(request, session_token)
+            if not defer_binding:
+                await note_pane_request(request, session_token)
         # POSITIVE dashboard-user signal for the WS scope gate (see above).
         request["is_dashboard_user"] = not app_name
         # WHICH credential authenticated: the ``?token=`` the caller presented,
@@ -1562,6 +1563,19 @@ def token_auth_middleware(
 
         # Set cookie after handler (needs response object)
         if not from_cookie:
+            if (
+                not app_name
+                and not _no_refresh
+                and request.method == "GET"
+                and "text/html" in request.headers.get("Accept", "")
+                and resp.get("page_link_exchange") is True
+            ):
+                resp.headers["Referrer-Policy"] = "no-referrer"
+                _log_auth(request, _audit_uid(user_id), "ok", "")
+                return resp  # type: ignore[return-value]
+            if defer_binding:
+                bind_link_session()
+                await note_pane_request(request, session_token)
             cookie_max_age = MAX_SESSION_TTL_SECS
             if session_exp:
                 remaining = int(session_exp - time.time())
@@ -1582,21 +1596,6 @@ def token_auth_middleware(
             )
             # Clean up legacy cookie from pre-port-specific era
             resp.set_cookie("mc_token", "", max_age=0, path="/")
-
-            # Trim other-port auth cookies from the shared 127.0.0.1 jar so it
-            # can't grow past aiohttp's header limit (see
-            # refresh_tokens.prunable_foreign_port_cookies). Gated on jar size,
-            # longest-unissued ports first, so live co-existing gateways keep
-            # their sessions while dead ports are trimmed. This page request
-            # only carries other-port ACCESS cookies (path "/"); other-port
-            # refresh cookies (path "<prefix>/api/auth") are trimmed on the next
-            # refresh call.
-            for _stale_name, _stale_path in prunable_foreign_port_cookies(
-                request.cookies,
-                _cookie_port_from_host(request, port),
-                refresh_cookie_path(request),
-            ):
-                resp.set_cookie(_stale_name, "", max_age=0, path=_stale_path)
 
             # Initial mint via token URL: also attach a refresh cookie so
             # the user does not have to re-mint via URL every ~20h. Inlined
@@ -1743,6 +1742,19 @@ def token_auth_middleware(
                         "access cookie still set, user can re-mint as before",
                         _refresh_err,
                     )
+
+            refresh_path = refresh_cookie_path(request)
+            for name, cookie_path in prunable_foreign_port_cookies(
+                request.cookies,
+                _cookie_port_from_host(request, port),
+                refresh_path,
+                header_bytes=len(
+                    request.headers.get("Cookie", "").encode("utf-8", "surrogateescape")
+                ),
+                response_cookies=resp.cookies,
+                refresh_path_hidden=_refresh_cookie_path_hidden(request, refresh_path),
+            ):
+                resp.set_cookie(name, "", max_age=0, path=cookie_path)
 
         _log_auth(request, _audit_uid(user_id), "ok", "")
         return resp  # type: ignore[return-value]

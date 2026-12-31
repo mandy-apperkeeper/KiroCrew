@@ -2,36 +2,59 @@
  * The dashboard's `?token=` sign-in credential, taken off the address bar
  * before the first render.
  *
- * The gateway sets the session cookie on the response to the page load that
- * carried the token, so nothing after boot needs it in the URL. Any screen
- * drawn before the chat page would otherwise keep it in the address bar and in
- * history, and the first-run setup gate holds the app back for as long as
- * setup takes. The chat page still reads the value once, for the prompt a
- * signed chat link carries.
- *
- * The page cannot check a token's signature, and the page load alone does not
- * say the token was good: when it fails, the gateway still serves the page on
- * the session cookie, or serves the signed-out shell. So the chat page gets the
- * token only once the gateway has said THIS token authenticates
- * (`/api/auth/me?token=` answers `token_accepted`). The question is asked at
- * capture, while the link is still inside its short window, and only for a
- * token that carries something the chat page acts on: a plain sign-in link or
- * an embedded pane's token costs no second request.
+ * The exchange runs on the refresh cookie's path before authenticated boot
+ * reads. A chat link's claims are used only after the gateway accepts that link.
  */
 import { exchangePastedToken } from '../api/client'
+import { exchangesCookiePair, extractPromptFromToken, extractSlackContextFromToken } from '../utils/tokenPrompt'
+import { isRelayedPane } from './basePath'
 import { registerModuleStateReset } from './moduleStateReset'
-
-type TokenPrompt = typeof import('../utils/tokenPrompt')
+import { withDeadline } from './withDeadline'
 
 /** Whether the gateway accepts *token* as the credential of a request. */
 export type ConfirmToken = (token: string) => Promise<boolean>
 
 const gatewayAccepts: ConfirmToken = async token => (await exchangePastedToken(token)).tokenAccepted
 
+const EXCHANGE_TIMEOUT_MS = 10_000
+
+async function exchange(token: string, page: URL): Promise<boolean> {
+  const options: RequestInit = {
+    credentials: 'same-origin', mode: 'same-origin', redirect: 'error',
+    referrerPolicy: 'no-referrer', cache: 'no-store',
+  }
+  const confirmUrl = '/api/auth/me?token=' + encodeURIComponent(token)
+  const verdict = (url: string) => withDeadline(EXCHANGE_TIMEOUT_MS, undefined, async signal => {
+    const response = await fetch(url, { ...options, signal })
+    if (response.status === 401 || response.status === 403) return false
+    if (response.ok) return (await response.json())?.token_accepted
+  })
+  try {
+    const accepted = await verdict(confirmUrl + '&exchange=1')
+    if (typeof accepted === 'boolean') return accepted
+  } catch { /* The page path can still admit the smaller Cookie header. */ }
+  try {
+    const response = await withDeadline(EXCHANGE_TIMEOUT_MS, undefined, signal =>
+      fetch(page.href, { ...options, headers: { Accept: '*/*' }, signal }))
+    if (response.ok && carriesClaims(token)) return await verdict(confirmUrl) === true
+  } catch { /* Normal signed-out boot can recover an unavailable gateway. */ }
+  return false
+}
+
+export function exchangePageLink(): Promise<boolean> | undefined {
+  const page = new URL(window.location.href)
+  const token = page.searchParams.get('token')
+  if (!token || isRelayedPane() || !exchangesCookiePair(token)) return
+  stripToken(window, new URL(page.href))
+  const accepted = exchange(token, page)
+  urlToken = carriesClaims(token) ? accepted.then(ok => ok ? token : null) : null
+  return accepted
+}
+
 let urlToken: Promise<string | null> | null = null
 
 /** Whether the chat page would act on *token*'s claims (useSignedLinkAnchor). */
-function carriesClaims({ extractPromptFromToken, extractSlackContextFromToken }: TokenPrompt, token: string): boolean {
+function carriesClaims(token: string): boolean {
   const { sessionKey, channel, threadTs } = extractSlackContextFromToken(token)
   return extractPromptFromToken(token) !== null || sessionKey !== null || (channel !== null && threadTs !== null)
 }
@@ -44,12 +67,15 @@ export function captureUrlToken(
   const url = new URL(win.location.href)
   const token = url.searchParams.get('token') || null
   // A refusal, an unreachable gateway or an unreadable answer all drop the token.
-  // The decoder is loaded on demand so this boot-time module stays small.
   urlToken = token
-    ? import('../utils/tokenPrompt')
-      .then(m => carriesClaims(m, token) && confirm(token))
+    ? Promise.resolve()
+      .then(() => carriesClaims(token) && confirm(token))
       .then(ok => (ok ? token : null), () => null)
     : null
+  stripToken(win, url)
+}
+
+function stripToken(win: Pick<Window, 'history'>, url: URL): void {
   if (!url.searchParams.has('token')) return
   url.searchParams.delete('token')
   win.history.replaceState(win.history.state, '', url.pathname + url.search + url.hash)

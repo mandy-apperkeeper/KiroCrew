@@ -104,7 +104,10 @@ from kiro_crew.dashboard.origin import (  # noqa: F401
     resolve_dashboard_host,
     should_canonicalize_host,
 )
-from kiro_crew.dashboard.owner_identity import is_host_owner_dashboard_request
+from kiro_crew.dashboard.owner_identity import (
+    is_host_owner_dashboard_request,
+    is_host_owner_subject,
+)
 from kiro_crew.dashboard.port_reclaim import (  # noqa: F401
     BOOTING_PEER,
     FOREIGN_HOLDER,
@@ -217,6 +220,7 @@ from kiro_crew.dashboard.token_auth import (  # noqa: F401
     token_embed_parent_port,
     warm_auth_singletons,
 )
+from kiro_crew.dashboard.token_auth_tokens import unverified_token_claims
 from kiro_crew.dashboard.urls import _DEFAULT_PORT, is_local_only, parse_dashboard_url  # noqa: F401
 from kiro_crew.executors import static_asset_executor  # noqa: F401
 from kiro_crew.executors import (
@@ -250,7 +254,7 @@ _LOGOS: Final = frozenset({"/logo.png", "/favicon.ico"})
 #: Answered to anybody on this machine, and the same whoever asks.
 _OPEN: Final = frozenset({"/api/health", "/api/live", "/api/ready", "/api/theme/boot"})
 #: Answered only to the owner.
-_SIGNED_IN: Final = frozenset({"/api/chat/short-list", "/api/ui-prefs"})
+_SIGNED_IN: Final = frozenset({"/api/chat/short-list", "/api/ui-prefs", "/api/auth/me"})
 #: Of the paths internal callers share with the browser (``server_internal_paths``, which
 #: loads the app manager), the one the paths here fall under. None is admitted here; the
 #: token check says less in a refusal of such a path, and so it does here.
@@ -649,9 +653,16 @@ class FirstStage:
         if not self._own_host(request.headers.get("Host", "")):
             return False
         link = request.query.get("token", "")
-        if link and (not _is_document(path) or self._nobody_signs_in):
-            # Only a document is opened with a sign-in link, and only it always has an answer
-            # here: the link is used up by the check in front of the handler.
+        exchange = path == "/api/auth/me" and request.query.get("exchange") == "1" and bool(link)
+        if path == "/api/auth/me":
+            if not exchange:
+                return False
+            subject = unverified_token_claims(link).get("sub")
+            if not isinstance(subject, str) or not is_host_owner_subject(
+                subject, self.state.owner_id
+            ):
+                return False
+        if link and (self._nobody_signs_in or not (_is_document(path) or exchange)):
             return False
         cookie = request.cookies.get(f"mc_token_{self.served_port}", "")
         return not any(token and claims_an_app_unverified(token) for token in (link, cookie))
@@ -723,6 +734,7 @@ class FirstStage:
         get("/api/live", api_live)
         get("/api/ready", api_ready)
         get("/api/theme/boot", page_files.api_theme_boot)
+        get("/api/auth/me", self._link_exchange)
         get("/api/chat/short-list", self._short_list)
         get("/api/ui-prefs", self._ui_prefs)
         get(f"{_CHATS}/{{slot}}", self._chat)
@@ -790,6 +802,10 @@ class FirstStage:
         if self._cfg.dashboard.avatar:
             raise NotYet  # a file of the person's own is checked by the file rules
         return await page_files.logo(request)
+
+    async def _link_exchange(self, request: web.Request) -> web.Response:
+        _for_the_owner(request)
+        return page_files.page_link_result(request)
 
     async def _short_list(self, request: web.Request) -> web.Response:
         _for_the_owner(request)

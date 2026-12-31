@@ -126,7 +126,7 @@ function guideWindowClass(gateway) {
       wc.session.fetch = async (url, init) => {
         wc.fetches.push(url);
         if (new URL(url).pathname === FRAME_PATH) return gateway.answer(url, init);
-        return { arrayBuffer: async () => new ArrayBuffer(0) };
+        return Response.json({ token_accepted: true });
       };
     }
   }
@@ -681,7 +681,7 @@ test("the guide loads its own route, signed in, and its top frame stays on the d
   const win = h.current();
   const loaded = await win.webContents.loaded;
   assert.equal(loaded, `${BACKEND_URL}${GUIDE_PATH}?grant=screen_recording`);
-  assert.ok(win.webContents.fetches.some((url) => url.includes("token=tok-1") && url.includes(GUIDE_PATH)));
+  assert.ok(win.webContents.fetches.some((url) => url === `${BACKEND_URL}/api/auth/me?token=tok-1&exchange=1`));
   assert.equal(win.webContents.windowOpenHandler().action, "deny");
   const navigate = (url) => {
     let prevented = false;

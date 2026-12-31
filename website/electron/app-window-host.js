@@ -427,14 +427,15 @@ function createAppWindowHost(deps) {
   }
 
   /** Load *rec*'s page signed in; its link token never enters the page's address. */
-  function showPage(rec, mayLoad) {
-    const url = `${baseOf(rec.target)}${desktopWindowPath(rec.app, rec.id)}`;
+  function showPage(rec, stillCurrent) {
+    const baseUrl = baseOf(rec.target);
+    const url = `${baseUrl}${desktopWindowPath(rec.app, rec.id)}`;
     // A remote's first load carries the link token core minted for it; self the shell's own.
     // A refreshed token for the SAME crew is used; never another gateway's.
     const current = targetOf(rec.app);
     const token = !rec.target.baseUrl ? pageToken
       : sameTarget(current, rec.target) ? current.token : rec.target.token;
-    return loadDashboardWithToken(rec.win.webContents, url, token, mayLoad);
+    return loadDashboardWithToken(rec.win.webContents, baseUrl, token, { url, stillCurrent });
   }
 
   function sameTarget(a, b) {

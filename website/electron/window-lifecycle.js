@@ -650,7 +650,7 @@ function createWindowLifecycle(options) {
       }
       if (tokenValue && !mainWindow.isDestroyed()) {
         const target = retrySafe ? withSafeReload(backendUrl) : backendUrl;
-        await loadDashboardWithToken(mainWindow.webContents, target, tokenValue);
+        await loadDashboardWithToken(mainWindow.webContents, backendUrl, tokenValue, { url: target });
       }
     });
     mainWindow.webContents.on("did-navigate", (_event, url, httpCode) => {
@@ -687,7 +687,7 @@ function createWindowLifecycle(options) {
         }
         if (mainWindow.isDestroyed()) return;
         // `safe=1`: do not reopen the chat that may have caused the crash.
-        await loadDashboardWithToken(mainWindow.webContents, withSafeReload(backendUrl), tokenValue);
+        await loadDashboardWithToken(mainWindow.webContents, backendUrl, tokenValue, { url: withSafeReload(backendUrl) });
       })().catch((error) => {
         glog(`renderer recovery reload failed: ${error && error.message}`);
       });
@@ -1063,7 +1063,7 @@ function createWindowLifecycle(options) {
       }
       if (tokenValue && !connWin.isDestroyed()) {
         const target = dashboardUrlFor(connectionBackendUrl, retryTarget);
-        await loadDashboardWithToken(connWin.webContents, target, tokenValue);
+        await loadDashboardWithToken(connWin.webContents, connectionBackendUrl, tokenValue, { url: target });
       }
     });
     connWin.webContents.on("did-navigate", (_event, url, httpCode) => {

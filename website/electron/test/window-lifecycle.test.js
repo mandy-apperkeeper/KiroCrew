@@ -872,7 +872,7 @@ describe("dashboard window wiring order", () => {
     const loads = [];
     viewContents.session.fetch = async (url) => {
       signIns.push(url);
-      return { arrayBuffer: async () => new ArrayBuffer(0) };
+      return Response.json({ token_accepted: true });
     };
     viewContents.loadURL = (url) => { loads.push(url); return Promise.resolve(); };
     const navigate = (url) => {
@@ -886,7 +886,7 @@ describe("dashboard window wiring order", () => {
     // The prompt's submit: the same request goes out once, then the bare page loads.
     assert.equal(navigate("http://localhost:5476?token=t"), true);
     await settle();
-    assert.deepEqual(signIns, ["http://localhost:5476/?token=t"]);
+    assert.deepEqual(signIns, ["http://localhost:5476/api/auth/me?token=t&exchange=1"]);
     assert.deepEqual(loads, ["http://localhost:5476/"]);
     // Off this window's origin it stays the guard's refusal, and nothing is sent.
     assert.equal(navigate("http://localhost:5477/?token=t"), true);
@@ -894,7 +894,7 @@ describe("dashboard window wiring order", () => {
     viewContents.mainFrame.url = "http://localhost:5476/";
     assert.equal(navigate("http://localhost:5476/?token=t"), false);
     await settle();
-    assert.deepEqual(signIns, ["http://localhost:5476/?token=t"]);
+    assert.deepEqual(signIns, ["http://localhost:5476/api/auth/me?token=t&exchange=1"]);
     assert.deepEqual(loads, ["http://localhost:5476/"]);
   });
 
