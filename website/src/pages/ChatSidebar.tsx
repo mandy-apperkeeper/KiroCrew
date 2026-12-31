@@ -14,7 +14,7 @@ import { useAppDispatch, useAppSelector } from '../store'
 import type { RootState } from '../store'
 import { useConnected, useGatewayConnecting } from '../hooks/useConnected'
 import { fetchHistory, deleteHistorySession, selectOpeningSession, switchSlot, clearHistorySessions, requestFolderReveal } from '../store/chatSlice'
-import { SharedCrewReadNotices, useSharedCrewListView } from './chat-sidebar/CreatorFilter'
+import { SharedCrewReadNotices, StartNowCapacityNotice, useSharedCrewListView } from './chat-sidebar/CreatorFilter'
 import { isUnknownPrincipal } from '../api/sharedCrewUi'
 import { useSidebarCreators } from './chat-sidebar/creators'
 import { PEOPLE_POLL_ID, PEOPLE_REFRESH_MS, sharedCrewKeys } from '../hooks/sharedCrew/sharedCrewSocket'
@@ -181,6 +181,7 @@ function ChatSidebarBody({
   const foldersHoldingSessions = useAppSelector(selectFoldersHoldingSessions)
   // The open session keeps its row when the Slack setting would hide it, so the
   // list reads the open session only when it is one of those rows.
+  const startNowQueued = slotsProp.some(s => !!s.running && !!s.admission_queued && !!s.admission_work_id)
   const slackHiddenKeys = useMemo(() => new Set(slotsProp.filter(s => slackRowHidden(s, null)).map(s => s.key)), [slotsProp])
   const openSlackHidden = useRowStatusSelect(useCallback(
     (st: RowStatus) => (st.activeSlot && slackHiddenKeys.has(st.activeSlot) ? st.activeSlot : null), [slackHiddenKeys]))
@@ -1296,6 +1297,7 @@ function ChatSidebarBody({
           (1px border + mt-0.5 + 6px of the h-10 row around the h-7 button). */}
       {renderSidebarHeader(scope)}
       {creatorView.noticesAvailable && <SharedCrewReadNotices />}
+      <StartNowCapacityNotice queued={startNowQueued} />
 
       {/* Split View (session grid) has no entry here on purpose: this sidebar is a
        *  navigation surface, and the grid's own affordances live next to the

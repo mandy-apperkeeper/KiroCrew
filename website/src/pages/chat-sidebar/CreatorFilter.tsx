@@ -15,13 +15,16 @@
  *  attribute sessions. A Crew whose mode cannot be read shows the error at the
  *  top of the list, and no bylines. */
 import { isRelayHostOffline } from '../../utils/relayHostOffline'
+import { reportForError } from '../../utils/errorReport'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ErrorNotice, { HiddenWhileWaiting } from '../../components/ErrorNotice'
+import { useNoticeHidden } from '../../hooks/useOutageStand'
 import { Btn } from '../../components/ui'
 import { capabilityUsable, isUnknownPrincipal, sharedAccessConfigured, sharedCrewPreviewOn, someoneJoined, type PeopleRow } from '../../api/sharedCrewUi'
 import { isPermissionRefusal } from '../../api/apiError'
 import { effectiveMode, loadCreatorFilter, relayTeamCrew, saveCreatorFilter, showsTeamAttribution, type CrewMode } from '../../api/sharedCrewMode'
-import { useSharedCrewCapabilities, useSharedCrewMode, useSharedCrewPeople } from '../../hooks/sharedCrew/useSharedCrew'
+import { useSharedCrewCapabilities, useSharedCrewCapacity, useSharedCrewMode, useSharedCrewPeople } from '../../hooks/sharedCrew/useSharedCrew'
+import { useStartNowAllowed } from '../chat/shared-crew/StartNowButton'
 import { i18nT } from '../../i18n/t'
 import type { SharedCrewBylineView } from './SessionCreatorByline'
 
@@ -167,5 +170,26 @@ export function SharedCrewReadNotices() {
         )
       })}
     </>
+  )
+}
+
+/** The capacity read's failure, once for the list, while a row offers Start now.
+ *  The rows' Start now owns the read and says a press may be refused; this says why. */
+export function StartNowCapacityNotice({ queued }: { queued: boolean }) {
+  const allowed = useStartNowAllowed()
+  const capacity = useSharedCrewCapacity(false)
+  const failed = useQueryReadFailed(capacity)
+  // A plain line here; the read's own error text goes to the report the hand-off carries.
+  const message = i18nT('sharedCrew.start_now_capacity_failed')
+  const showing = queued && allowed && failed && !isRelayHostOffline(capacity.error)
+  // A read the page made by itself: during an outage the connection banner says it, so the frame goes too.
+  // The message is passed only while it would show, so the hook dates it from the failure, not the mount.
+  const hidden = useNoticeHidden(showing ? message : null, true)
+  if (!showing || hidden) return null
+  return (
+    <div className="mx-2 mb-1 min-w-0" data-testid="sidebar-capacity-notice">
+      <ErrorNotice message={message} report={reportForError(capacity.error)} variant="inline" read askAgent testId="sidebar-capacity-error" />
+      <HiddenWhileWaiting message={message} read><Btn onClick={() => { void capacity.refetch() }}>{i18nT('components.mobileConnect.try_again')}</Btn></HiddenWhileWaiting>
+    </div>
   )
 }

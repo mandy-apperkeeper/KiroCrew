@@ -75,6 +75,8 @@ Object.defineProperty(window, 'matchMedia', {
   })),
 })
 
+import { api } from '../api/client'
+import { claimOutageBanner, noteTransportRejection, noteTransportResponse } from '../api/transportHealth'
 import ChatSidebar from '../pages/ChatSidebar'
 import type { RootState } from '../store'
 import type { ChatSlot } from '../types'
@@ -115,6 +117,7 @@ beforeEach(() => {
   held.actions.clear()
   setGatewayConnected(true)
   startNow.mockReset().mockResolvedValue({ ok: true })
+  vi.mocked(api.sharedCrewCapacity).mockResolvedValue([] as never)
 })
 afterEach(() => {
   __resetGatewayConnectedForTests()
@@ -134,6 +137,70 @@ describe('chat sidebar, Start now on a queued row', () => {
     const { getByTestId } = renderSidebar([queuedRow])
     const button = getByTestId('start-now')
     expect(document.getElementById(button.getAttribute('aria-describedby') ?? '')).toHaveTextContent('Runs this turn over the limit it waits on, using one early start. Other queued turns keep their place. Up to two can start early at once.')
+  })
+
+  it('says Start now may be refused, and why once for the list, when a capacity refresh fails', async () => {
+    startNow.mockResolvedValue({ ok: false, code: 'not_queued' })
+    const second: ChatSlot = { ...queuedRow, key: 'k-wait-2', title: 'also waiting', admission_work_id: 'w-row-2' }
+    const { getAllByTestId, findByTestId, queryByTestId, queryAllByTestId } = renderSidebar([queuedRow, second])
+    const button = getAllByTestId('start-now')[0]
+    const description = () => document.getElementById(button.getAttribute('aria-describedby') ?? '')
+    expect(description()).toHaveTextContent('Up to two can start early at once.')
+    // Let the first capacity read settle, so the failure below is the refresh a press starts.
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(queryByTestId('sidebar-capacity-error')).toBeNull()
+    vi.mocked(api.sharedCrewCapacity).mockRejectedValue(new Error('capacity read failed'))
+    fireEvent.click(button)
+    // The press awaits the start request, then invalidates capacity, then the rejected refetch renders.
+    const notice = await findByTestId('sidebar-capacity-error', undefined, { timeout: 5000 })
+    expect(notice).toHaveTextContent('Could not check how many turns can start early.')
+    expect(within(notice).getByRole('button', { name: 'Ask the agent' })).toBeTruthy()
+    expect(queryAllByTestId('sidebar-capacity-error')).toHaveLength(1)
+    expect(description()).toHaveTextContent('Runs this turn over the limit it waits on, using one early start. Other queued turns keep their place. It may be refused: the number of early starts is not known. If refused, this turn stays in the queue.')
+  })
+
+  /** Renders one queued row, lets the first capacity read settle, runs `between`, then fails the refresh a press starts. */
+  const failRefresh = async (between: () => Promise<void> | void) => {
+    startNow.mockResolvedValue({ ok: false, code: 'not_queued' })
+    const view = renderSidebar([queuedRow])
+    const button = view.getByTestId('start-now')
+    const description = () => document.getElementById(button.getAttribute('aria-describedby') ?? '')
+    await new Promise(resolve => setTimeout(resolve, 0))
+    await between()
+    vi.mocked(api.sharedCrewCapacity).mockRejectedValue(new Error('capacity read failed'))
+    fireEvent.click(button)
+    // The row says a press may be refused whether or not the list notice stands aside.
+    await waitFor(() => expect(description()).toHaveTextContent('It may be refused: the number of early starts is not known.'), { timeout: 5000 })
+    return view
+  }
+  // `sentAt` only orders a request against the last failure: 0 is before any, MAX after every one.
+  const outageStarts = () => noteTransportRejection('/api/shared-crew/capacity', new TypeError('Failed to fetch'), 0)
+  const outageEnds = () => noteTransportResponse('/api/health', new Response('{}', { status: 200 }), Number.MAX_SAFE_INTEGER)
+
+  it('leaves a capacity failure during a gateway outage that began after the sidebar opened to the connection banner', async () => {
+    const release = claimOutageBanner()
+    try {
+      const { queryByTestId, queryByRole } = await failRefresh(outageStarts)
+      // The frame too, not only the notice inside it: no empty margin is left in the list.
+      expect(queryByTestId('sidebar-capacity-notice')).toBeNull()
+      expect(queryByTestId('sidebar-capacity-error')).toBeNull()
+      expect(queryByRole('button', { name: 'Try again' })).toBeNull()
+    } finally {
+      release()
+      await outageEnds()
+    }
+  })
+
+  it('shows a capacity failure that comes after the gateway is back, even while the banner settles', async () => {
+    const release = claimOutageBanner()
+    try {
+      outageStarts()
+      const { findByTestId, getByRole } = await failRefresh(outageEnds)
+      expect(await findByTestId('sidebar-capacity-error')).toHaveTextContent('Could not check how many turns can start early.')
+      expect(getByRole('button', { name: 'Try again' })).toBeTruthy()
+    } finally {
+      release()
+    }
   })
 
   it('offers a teammate nothing on the row the owner gets it on', () => {

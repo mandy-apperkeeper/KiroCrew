@@ -14,7 +14,7 @@ import { capabilityUsable, mergeWork, type WorkListResponse } from '../../../api
 import { api } from '../../../api/client'
 import { isPermissionRefusal } from '../../../api/apiError'
 import { Btn } from '../../../components/ui'
-import ErrorNotice from '../../../components/ErrorNotice'
+import ErrorNotice, { HiddenWhileWaiting } from '../../../components/ErrorNotice'
 import { sharedCrewKeys } from '../../../hooks/sharedCrew/sharedCrewSocket'
 import { useSessionWork, useSharedCrewCapabilities, useSharedCrewCapacity, useViewerIsNotOwner } from '../../../hooks/sharedCrew/useSharedCrew'
 import { i18nT } from '../../../i18n/t'
@@ -80,7 +80,17 @@ export function QueuedSendLabel({
     <>
       {capsFailed && <ErrorNotice message={caps.error instanceof Error ? caps.error.message : i18nT('sharedCrew.session_state_failed')} variant="inline" askAgent={handOff} testId="queued-send-capabilities-error" />}
       {queueOn && work.isError && <ErrorNotice message={work.error instanceof Error ? work.error.message : i18nT('sharedCrew.session_state_failed')} variant="inline" askAgent={handOff} testId="queued-send-read-error" />}
-      {queueOn && capacity.isError && <ErrorNotice message={capacity.error instanceof Error ? capacity.error.message : i18nT('sharedCrew.session_state_failed')} variant="inline" askAgent={handOff} testId="queued-send-capacity-error" />}
+      {/* Beside Start now, the same plain line the sidebar shows; the read's own text goes to the report. */}
+      {queueOn && capacity.isError && (startNowShown
+        ? (
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
+              <ErrorNotice message={i18nT('sharedCrew.start_now_capacity_failed')} report={reportForError(capacity.error)} variant="inline" read askAgent={handOff} testId="queued-send-capacity-error" />
+              <HiddenWhileWaiting message={i18nT('sharedCrew.start_now_capacity_failed')} read>
+                <Btn className="h-6 px-2 text-[12px]" onClick={() => { void capacity.refetch() }}>{i18nT('components.mobileConnect.try_again')}</Btn>
+              </HiddenWhileWaiting>
+            </div>
+          )
+        : <ErrorNotice message={capacity.error instanceof Error ? capacity.error.message : i18nT('sharedCrew.session_state_failed')} variant="inline" askAgent={handOff} testId="queued-send-capacity-error" />)}
     </>
   )
   if (!item) {
