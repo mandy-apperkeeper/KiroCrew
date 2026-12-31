@@ -37,6 +37,7 @@ from kiro_crew.acp.harness.codex import CodexHarness
 from kiro_crew.acp.harness.copilot import CopilotLaunch
 from kiro_crew.acp.harness.deepseek import DeepseekHarness, DeepseekLaunch
 from kiro_crew.acp.harness.goose import GooseHarness, GooseLaunch
+from kiro_crew.acp.harness.hermes import HermesLaunch
 from kiro_crew.acp.harness.kas import KasHarness
 from kiro_crew.acp.harness.kiro import KiroHarness
 from kiro_crew.acp.harness.mimocode import MimoCodeLaunch
@@ -50,6 +51,7 @@ from kiro_crew.acp.types import (
     ACP_BACKEND_COPILOT,
     ACP_BACKEND_DEEPSEEK,
     ACP_BACKEND_GOOSE,
+    ACP_BACKEND_HERMES,
     ACP_BACKEND_KAS,
     ACP_BACKEND_KIRO,
     ACP_BACKEND_MIMOCODE,
@@ -144,6 +146,9 @@ _PROCESS_ADAPTERS: dict[str, type[ProcessAdapter]] = {
     ACP_BACKEND_COPILOT: CopilotLaunch,
     ACP_BACKEND_STRANDS: StrandsLaunch,
     ACP_BACKEND_MIMOCODE: MimoCodeLaunch,
+    # Hermes Agent: per-session ``hermes acp``, an ACP projection of the operator's
+    # running profile gateway (memory, skills and the profile's model included).
+    ACP_BACKEND_HERMES: HermesLaunch,
 }
 
 

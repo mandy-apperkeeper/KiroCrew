@@ -140,10 +140,8 @@
   },
   "hermes": {
     "argv": [
-      "/opt/bin/kiro-cli",
-      "acp",
-      "--agent",
-      "kirocrew-skill-view-golden"
+      "/opt/bin/hermes",
+      "acp"
     ],
     "env_added": {
       "KIROCREW_RUNTIME_PYTHON": "<interpreter>",
@@ -154,8 +152,8 @@
       "KIROCREW_STUB_SESSION_TOKEN": "<session-token>",
       "PATH": "<augmented-path>"
     },
-    "spawn_label": "kiro-cli acp",
-    "stderr_label": "kiro-cli"
+    "spawn_label": "hermes acp",
+    "stderr_label": "hermes"
   },
   "kas": {
     "argv": [
