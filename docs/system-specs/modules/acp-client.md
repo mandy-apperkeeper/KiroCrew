@@ -8636,6 +8636,28 @@ servers). A frame whose head or tail names no
 pending request keeps the timeout path, and the warning still lists the ids in
 flight.
 
+A dropped frame can also be a tool's result: a `tool_call_update` whose output
+passes the limit. Its call would otherwise close with empty output and no notice,
+while the agent, which saw the output, talks about it. When the head is a
+notification envelope (`method` first, then `params`) under this host's
+`session_update` spelling, the leading members (those ahead of any nested value,
+strings skipped whole) of `params` name a `sessionId` with `update` as its first
+nested value, those of the update name `sessionUpdate: tool_call_update` and a
+`toolCallId`, and the tail holds the whole `_meta` that closes the update, the
+reader routes a stand-in in the dropped line's place
+(`_oversize_tool_result_stand_in`): the same method, `sessionId`, `toolCallId`,
+`status` (when the head names one) and `_meta`, and one text block saying the
+output was too large to show, with the size and the limit in MB. It goes through
+the ordinary routing below, so it reaches the call's session, or a child's owner,
+as the update would have. The `_meta` is required because it can route the update
+(a sub-agent's `agentSubtaskId`) or mark it replayed (`replay`), and only the one
+that closes the update is known to be its last word: the engine writes it last, so
+a line without one there may hold one in the dropped middle. Such a line gets no
+stand-in, and neither does a `_meta` longer than the tail, an update from a host
+that writes `_meta` first (claude-agent-acp, whose output sits inside it) or ahead
+of the output (codex), or any other dropped notification. The stand-in is Crew's
+own frame, so the frame recorder does not record it.
+
 Because this reader is a standalone task with no deadline, an endlessly
 unterminated stream still needs a terminal state, so the drain carries a budget of
 `_OVERSIZE_DRAIN_MAX_BYTES` (160 MB) and raises `OversizeLineUnrecoverable` past
