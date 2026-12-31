@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, fireEvent } from '@testing-library/react'
+import { act, screen, fireEvent } from '@testing-library/react'
 import ChatInput from '../../components/ChatInput'
-import { defaultProps, stateWithApproval } from '../../test/approvalCardFixtures'
+import { cutReasons, defaultProps, NATIVE, stateWithApproval } from '../../test/approvalCardFixtures'
+import { resolveApprovalRow, sseChatMessage } from '../../store/chatSlice'
 import { createTestStore, renderWithProviders } from '../../test/helpers'
 import CrewComposer from './CrewComposer'
 
@@ -69,6 +70,20 @@ describe('the approval card for a call the safety check flagged', () => {
     renderWithProviders(<ChatInput {...defaultProps} safetyReasonAbove={safetyReasonAbove} />, { store: createTestStore(state) })
     expect(screen.getByTestId('approval-card')).toContainElement(screen.getByTestId('safety-flag'))
     expect(screen.getByTestId('safety-flag').textContent).toBe(says)
+  })
+
+  it('a reason opened on one request is closed on the next', () => {
+    cutReasons()
+    const { store } = flagged()
+    renderWithProviders(<CrewComposer {...defaultProps} />, { store })
+    fireEvent.click(screen.getByTestId('safety-flag-toggle'))
+    expect(screen.getByTestId('safety-flag-toggle')).toHaveAttribute('aria-expanded', 'true')
+    act(() => {
+      store.dispatch(sseChatMessage({ slot: 'slot-1', role: 'permission', content: 'Running: ls /var', meta: { approval_id: 'ap-456', mid: 'mid-456', tool_input: '{"command":"ls /var"}', safety_flagged: '1', safety_flag_reason: 'It deletes a note.' } }))
+      store.dispatch(resolveApprovalRow({ target: NATIVE, decision: 'approved' }))
+    })
+    expect(screen.getByTestId('safety-flag')).toHaveTextContent('It deletes a note.')
+    expect(screen.getByTestId('safety-flag-toggle')).toHaveAttribute('aria-expanded', 'false')
   })
 
   it('says why in the main chat too when the card is older than the loaded page', () => {

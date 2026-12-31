@@ -329,7 +329,7 @@ const CollapsibleToolGroup = memo(function CollapsibleToolGroup({ count, reasoni
       )}
       {/* The only card in a crew's window and in an app's embedded chat, so it says why. */}
       {needsAttention && (onApprove || onApproveBatch) && !failure?.terminal && (permissionMeta?.safety_flag_reason
-        ? <SafetyFlagReason reason={permissionMeta.safety_flag_reason} className="mt-1 ml-4 pl-3" />
+        ? <SafetyFlagReason key={String(permissionMeta.approval_id)} reason={permissionMeta.safety_flag_reason} className="mt-1 ml-4 pl-3" />
         : <SafetyFlagLine flagged={permissionMeta?.safety_flagged} className="mt-1 ml-4 pl-3" />)}
       {needsAttention && (onApprove || onApproveBatch) && !failure?.terminal && (
         <div ref={buttonsRef} className="mt-1 ml-4 pl-3 flex gap-2 flex-wrap">
