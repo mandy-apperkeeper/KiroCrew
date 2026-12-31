@@ -138,6 +138,25 @@
     "spawn_label": "goose acp",
     "stderr_label": "goose"
   },
+  "hermes": {
+    "argv": [
+      "/opt/bin/kiro-cli",
+      "acp",
+      "--agent",
+      "kirocrew-skill-view-golden"
+    ],
+    "env_added": {
+      "KIROCREW_RUNTIME_PYTHON": "<interpreter>",
+      "KIROCREW_SESSION_KEY": "golden-session",
+      "KIROCREW_SPAWNED": "1",
+      "KIROCREW_SPAWN_HOME": "<data-home>",
+      "KIROCREW_SPAWN_INSTANCE": "<spawn-instance>",
+      "KIROCREW_STUB_SESSION_TOKEN": "<session-token>",
+      "PATH": "<augmented-path>"
+    },
+    "spawn_label": "kiro-cli acp",
+    "stderr_label": "kiro-cli"
+  },
   "kas": {
     "argv": [
       "/opt/bin/kiro-cli",

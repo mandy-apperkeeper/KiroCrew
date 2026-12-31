@@ -32,6 +32,7 @@ from kiro_crew.agent_sdk.backends import (
     ACP_BACKEND_COPILOT,
     ACP_BACKEND_DEEPSEEK,
     ACP_BACKEND_GOOSE,
+    ACP_BACKEND_HERMES,
     ACP_BACKEND_KAS,
     ACP_BACKEND_KIRO,
     ACP_BACKEND_MIMOCODE,
@@ -564,6 +565,13 @@ ACP_BACKEND_ROUTING: dict = {
     # ``session/request_permission`` (``test/fixtures/acp_frames/mimocode``).
     ACP_BACKEND_MIMOCODE: Routing.VERIFIED_SEEDED_SETTINGS,
     ACP_BACKEND_ANTIGRAVITY: Routing.SESSION_CONFIG,
+    # Hermes ACP advertises an `edit_approval_policy` session-config option whose
+    # default is already "ask"; Crew WRITES the value at session start (the same
+    # posture as Copilot's allow_all: a restored session left on a looser value is
+    # undone, not trusted), and Hermes raises `session/request_permission` for
+    # dangerous commands. Session-config write + the harness's own asking =
+    # SESSION_CONFIG. To be re-verified by the stage-7 live capture at onboarding.
+    ACP_BACKEND_HERMES: Routing.SESSION_CONFIG,
 }
 
 
@@ -590,6 +598,10 @@ ACP_BACKEND_PERMISSION_CONFIG: dict = {
     # has and the same OS credential mask compensates for.
     ACP_BACKEND_COPILOT: ("allow_all", "off"),
     ACP_BACKEND_ANTIGRAVITY: ("mode", "default"),
+    # Hermes's own default for `edit_approval_policy` is "ask" (acp_adapter/modes.py);
+    # Crew writes it explicitly so a restored session left looser is undone. Hermes
+    # asks per dangerous command through `session/request_permission` regardless.
+    ACP_BACKEND_HERMES: ("edit_approval_policy", "ask"),
 }
 
 

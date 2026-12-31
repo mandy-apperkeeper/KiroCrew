@@ -67,6 +67,7 @@ from typing import Any, Dict, FrozenSet, Mapping, Optional, Protocol, Tuple, run
 
 from kiro_crew.agent_sdk.backends import (
     ACP_BACKEND_ANTIGRAVITY,
+    ACP_BACKEND_HERMES,
     ACP_BACKEND_CLAUDE,
     ACP_BACKEND_CODEX,
     ACP_BACKEND_COPILOT,
@@ -916,6 +917,34 @@ AGENT_AUTH_DECLARATIONS: Tuple[AgentAuthDeclaration, ...] = (
         # GitHub CLI to fall back to), answers ``session/new`` with -32000
         # ``Authentication required`` and creates no session.
         signed_out_signature="Authentication required",
+    ),
+    # Hermes ACP is a projection of the Hermes profile gateway: the child joins the
+    # gateway over a local websocket and never builds its own execution owner, so the
+    # model credential it reaches is the profile's own. Declared so an agent's file
+    # tools never read them; the child needs no credential leaf of its own because
+    # the gateway holds the credential, not the child. Gateway reachability under
+    # Crew's sandbox is the stage-5 decision to verify at onboarding (the Strands
+    # membership note records the failure mode: a gateway-backed tool refused inside
+    # the enforced mask).
+    AgentAuthDeclaration(
+        backend=ACP_BACKEND_HERMES,
+        credential_leaves=(".hermes/config.yaml", ".hermes/.env"),
+        home_override_env_vars=(),
+        adapter_own_leaves=(),
+        sign_in_remedy=(
+            "Hermes reaches its model with the provider its Hermes profile "
+            "configures; the ACP child joins the profile's running gateway, so "
+            "start it in a terminal on the gateway host (hermes gateway, or the "
+            "Hermes desktop app) when this message appears. "
+            f"{HOST_TERMINAL_NOTE}"
+        ),
+        signed_out_message=(
+            "Hermes ACP could not reach the profile gateway. Start the gateway in "
+            f"a terminal on the gateway host (hermes gateway), then start a new "
+            f"chat. {HOST_TERMINAL_NOTE}"
+        ),
+        host_logout_retires_children=False,
+        entitlement_source=ENTITLEMENT_OWN_CREDENTIAL_FILE,
     ),
     AgentAuthDeclaration(
         backend=ACP_BACKEND_MIMOCODE,

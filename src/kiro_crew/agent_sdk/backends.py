@@ -587,6 +587,11 @@ ACP_BACKEND_MIMOCODE = "mimocode"
 # launcher and its sibling ``localharness_external`` helper, so its probe and spawn
 # resolution live beside the adapter rather than in the one-binary launch table.
 ACP_BACKEND_ANTIGRAVITY = "antigravity"
+
+# Hermes Agent: a self-served ACP harness (`hermes acp`) that projects the Hermes
+# profile gateway, so a session runs the operator's own agent -- memory, skills and
+# model included.
+ACP_BACKEND_HERMES = "hermes"
 # The removed Kiro CLI harness's runtime id, the empty string. No build selects
 # it (it is not in :data:`BASELINE_SELECTABLE_BACKENDS`) and no gate answers it:
 # :func:`resolve_selected_backend` and :func:`backend_from_stored` read it as
@@ -630,6 +635,7 @@ ACP_BACKENDS_KNOWN: FrozenSet[str] = frozenset(
         ACP_BACKEND_COPILOT,
         ACP_BACKEND_MIMOCODE,
         ACP_BACKEND_ANTIGRAVITY,
+        ACP_BACKEND_HERMES,
     }
 )
 
@@ -655,6 +661,10 @@ ACP_BACKENDS_INDEPENDENT_SETUP: FrozenSet[str] = frozenset(
         ACP_BACKEND_COPILOT,
         ACP_BACKEND_MIMOCODE,
         ACP_BACKEND_ANTIGRAVITY,
+        # Hermes serves ACP from its own binary and joins the Hermes profile
+        # gateway; nothing on the path runs kiro-cli. Sandbox path verified by
+        # the live `hermes acp` handshake (initialize + session/new) at onboarding.
+        ACP_BACKEND_HERMES,
     }
 )
 
@@ -799,6 +809,7 @@ BASELINE_SELECTABLE_BACKENDS: FrozenSet[str] = frozenset(
         ACP_BACKEND_COPILOT,
         ACP_BACKEND_MIMOCODE,
         ACP_BACKEND_ANTIGRAVITY,
+        ACP_BACKEND_HERMES,
     }
 )
 
@@ -828,6 +839,7 @@ POLICY_ID_BY_BACKEND: dict = {
     ACP_BACKEND_COPILOT: ACP_BACKEND_COPILOT,
     ACP_BACKEND_MIMOCODE: ACP_BACKEND_MIMOCODE,
     ACP_BACKEND_ANTIGRAVITY: ACP_BACKEND_ANTIGRAVITY,
+    ACP_BACKEND_HERMES: ACP_BACKEND_HERMES,
 }
 
 #: The backend a deployment policy may never deny.

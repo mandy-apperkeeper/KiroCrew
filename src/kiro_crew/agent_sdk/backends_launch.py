@@ -23,6 +23,7 @@ from kiro_crew.agent_sdk.backends import (
     ACP_BACKEND_CLAUDE,
     ACP_BACKEND_CODEX,
     ACP_BACKEND_COPILOT,
+    ACP_BACKEND_HERMES,
     ACP_BACKEND_DEEPSEEK,
     ACP_BACKEND_GOOSE,
     ACP_BACKEND_KAS,
@@ -396,6 +397,25 @@ ACP_BACKEND_LAUNCH: Mapping[str, SelfServedLaunch] = {
         install_command="npm i -g @mimo-ai/cli@0.1",
         protocol_version=1,
         missing_hint="No adapter package is needed: this harness serves ACP itself.",
+    ),
+    # Hermes Agent: one binary (`hermes`) whose `acp` subcommand serves ACP itself,
+    # projecting the Hermes profile gateway -- so a session runs the operator's own
+    # agent, memory, skills and model included. The gateway must be running (the
+    # desktop app starts it; `hermes gateway` otherwise): the child joins it over a
+    # local websocket and never builds its own execution owner.
+    ACP_BACKEND_HERMES: SelfServedLaunch(
+        label="Hermes",
+        binary="hermes",
+        acp_args=("acp",),
+        bin_env_var="HERMES_BIN",
+        install_command="curl -fsSL https://hermesagent.com/install.sh | bash",
+        protocol_version=1,
+        missing_hint=(
+            "No adapter package is needed: the Hermes binary serves ACP itself "
+            "(`hermes acp`), and the Hermes profile gateway must be running."
+        ),
+        install_dirs=("{home}/.local/bin",),
+        ships_native=True,
     ),
 }
 
