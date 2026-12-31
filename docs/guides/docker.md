@@ -474,10 +474,18 @@ docker run -d --name kirocrew \
 
 In compose, the line is `- apparmor:kirocrew-docker`.
 
+In a Kubernetes Pod, load the profile on each node that can run the Pod. Then name it
+in the container's `securityContext`:
+
+```yaml
+appArmorProfile:
+  type: Localhost
+  localhostProfile: kirocrew-docker
+```
+
 Do not set the sysctl to `0` instead: that removes the restriction for every
-program on the host. `kirocrew doctor` inside the container names
-`kirocrew service install` for this case. That command is for an install on the
-host and does not help in a container.
+program on the host. `kirocrew service install` is for an install on the host
+and does not help in a container.
 
 #### Move a running container to Option A
 
@@ -543,6 +551,10 @@ spec:
         appArmorProfile:
           type: Unconfined
 ```
+
+On a node that restricts user namespaces, such as Ubuntu 23.10 or newer,
+`Unconfined` is not enough. Use the profile in
+[Hosts that restrict user namespaces](#hosts-that-restrict-user-namespaces).
 
 If your cluster also enforces `seccompProfile: RuntimeDefault`, that profile
 blocks `unshare`; load `kirocrew-seccomp.json` on the node and reference it
